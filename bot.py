@@ -1,597 +1,1343 @@
-import site
-from pathlib import Path
-
-# إضافة حزم البيئة الافتراضية .venv إن وُجدت قبل استيراد المكتبات الخارجية
-_venv_site = Path(__file__).resolve().parent / ".venv" / "lib"
-if _venv_site.exists():
-    for _p in _venv_site.glob("python*/site-packages"):
-        site.addsitedir(str(_p))
-
-import asyncio
-import base64
-import json
-import logging
 import os
 import re
+import json
+import time
 import sqlite3
-import tempfile
-import threading
-import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+import logging
+import asyncio
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from telegram import Update
-from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import (
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
+from telegram.constants import ParseMode, ChatAction
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    MessageHandler,
+    CallbackQueryHandler,
+    ContextTypes,
+    filters,
+)
 
-# إعداد السجلات
+# ==============================================================================
+# الإعدادات والمتغيرات البيئية (Environment Configuration)
+# ==============================================================================
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("secretary_orchestrator_bot")
 
-# قراءة المتغيرات البيئية
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "").strip()
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_AI_TOKEN = os.getenv("CLOUDFLARE_AI_TOKEN", "").strip()
+CLOUDFLARE_AI_MODEL = os.getenv(
+    "CLOUDFLARE_AI_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+).strip()
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+
+# مسارات قواعد البيانات والملفات المحلية
+ARCHIVE_DB_PATH = os.getenv("ARCHIVE_DB_PATH", "secretary.db").strip()
+ARCHIVE_TXT_PATH = os.getenv("ARCHIVE_TXT_PATH", "archive_dump.txt").strip()
+STATE_DB_PATH = os.getenv("STATE_DB_PATH", "bot_state.db").strip()
+
+# حدود الحصص الافتراضية القابلة للتعديل عبر البيئة
+CF_DAILY_NEURON_LIMIT = int(os.getenv("CF_DAILY_NEURON_LIMIT", "10000"))
+GEMINI_DAILY_REQ_LIMIT = int(os.getenv("GEMINI_DAILY_REQ_LIMIT", "250"))
+GEMINI_MONTHLY_REQ_LIMIT = int(os.getenv("GEMINI_MONTHLY_REQ_LIMIT", "5000"))
+
+# التحكم في الوصول (إذا حُدد ALLOWED_CHAT_ID يُقيد البوت عليه، وإلا يُسمح للجميع)
 ALLOWED_CHAT_ID_RAW = os.getenv("ALLOWED_CHAT_ID", "").strip()
+ALLOWED_CHAT_IDS = {
+    int(x.strip()) for x in ALLOWED_CHAT_ID_RAW.split(",") if x.strip().lstrip("-").isdigit()
+}
+
 ARCHIVE_CHANNEL_ID_RAW = os.getenv("ARCHIVE_CHANNEL_ID", "").strip()
-MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-small-latest").strip()
-PORT = int(os.getenv("PORT", "10000"))
+ARCHIVE_CHANNEL_ID = (
+    int(ARCHIVE_CHANNEL_ID_RAW) if ARCHIVE_CHANNEL_ID_RAW.lstrip("-").isdigit() else None
+)
+
+# كلمات بدء البحث الإجباري
+FORCE_SEARCH_PREFIXES = (
+    "بحث:",
+    "ابحث:",
+    "بحث ",
+    "ابحث ",
+    "بحث\n",
+    "ابحث\n",
+    "/web",
+    "/search",
+)
+
+PENDING_TTL_SECONDS = 900  # 15 دقيقة لصلاحية زر الموافقة على البحث الخارجي
 
 
-def parse_optional_int(raw: str, name: str) -> int | None:
-    if not raw:
-        return None
-    try:
-        return int(raw)
-    except ValueError:
-        logger.warning("%s ليس رقماً صحيحاً؛ سيتم تجاهله.", name)
-        return None
+# ==============================================================================
+# قاعدة بيانات الحالة وعداد الحصة وسجل المحادثة والأرشيف
+# ==============================================================================
+class StateManager:
+    """يدير عداد الحصص، سجل المحادثة القصير، والطلبات المعلقة للأزرار التفاعلية."""
 
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        self._init_db()
 
-ALLOWED_CHAT_ID: int | None = parse_optional_int(ALLOWED_CHAT_ID_RAW, "ALLOWED_CHAT_ID")
-ARCHIVE_CHANNEL_ID: int | None = parse_optional_int(ARCHIVE_CHANNEL_ID_RAW, "ARCHIVE_CHANNEL_ID")
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        return conn
 
-# أرشيف آخر الأبحاث لكل محادثة
-RESEARCH_ARCHIVE: dict[int, list[dict[str, Any]]] = {}
-
-# تخزين محتوى ملف أرشيف السكرتير المجلوب من القناة الخاصة
-SECRETARY_ARCHIVE_DATA: dict[str, str] = {
-    "name": "",
-    "content": "",
-}
-
-
-class HealthCheckHandler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(b"OK - Bot is running")
-
-    def log_message(self, format: str, *args: Any) -> None:
-        return
-
-
-def start_health_server() -> None:
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), HealthCheckHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    logger.info("Health server listening on port %s", PORT)
-
-
-def is_authorized(update: Update) -> bool:
-    if ALLOWED_CHAT_ID is None:
-        return True
-    chat = update.effective_chat
-    return chat is not None and chat.id == ALLOWED_CHAT_ID
-
-
-def extract_text_from_sqlite_bytes(raw_bytes: bytes, max_chars: int = 12000) -> str:
-    """يستخرج الجداول والصفوف من قاعدة بيانات SQLite بصيغة نصية مقروءة."""
-    tmp_path: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
-            tmp.write(raw_bytes)
-            tmp_path = tmp.name
-
-        conn = sqlite3.connect(tmp_path)
-        cursor = conn.cursor()
-        tables = [
-            row[0]
-            for row in cursor.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
-            ).fetchall()
-        ]
-
-        sections: list[str] = []
-        total_len = 0
-
-        for table in tables:
-            safe_table = table.replace('"', '""')
-            cols = [col[1] for col in cursor.execute(f'PRAGMA table_info("{safe_table}");').fetchall()]
-            rows = cursor.execute(f'SELECT * FROM "{safe_table}" LIMIT 200;').fetchall()
-
-            table_lines = [f"=== جدول: {table} ==="]
-            if cols:
-                table_lines.append("الأعمدة: " + " | ".join(str(c) for c in cols))
-            for r in rows:
-                formatted_row = " | ".join(
-                    "" if val is None else str(val).replace("\n", " ").strip()
-                    for val in r
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS quota_usage (
+                    day_key TEXT NOT NULL,
+                    month_key TEXT NOT NULL,
+                    cf_calls INTEGER NOT NULL DEFAULT 0,
+                    cf_neurons_est INTEGER NOT NULL DEFAULT 0,
+                    gemini_calls INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (day_key)
                 )
-                table_lines.append(f"- {formatted_row}")
-
-            block = "\n".join(table_lines)
-            if total_len + len(block) > max_chars:
-                remaining = max(0, max_chars - total_len)
-                if remaining > 50:
-                    sections.append(block[:remaining] + "\n...[تم الاقتطاع لضبط الحجم]")
-                break
-
-            sections.append(block)
-            total_len += len(block) + 2
-
-        conn.close()
-        return "\n\n".join(sections).strip()
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-
-
-def parse_archive_bytes(file_name: str, raw_bytes: bytes) -> str:
-    is_sqlite = raw_bytes.startswith(b"SQLite format 3") or file_name.lower().endswith(
-        (".db", ".sqlite", ".sqlite3")
-    )
-    if is_sqlite:
-        return extract_text_from_sqlite_bytes(raw_bytes, max_chars=12000)
-    return raw_bytes.decode("utf-8", errors="replace").strip()[:12000]
-
-
-async def call_mistral(prompt: str) -> str:
-    if not MISTRAL_API_KEY:
-        raise RuntimeError("المتغير البيئي MISTRAL_API_KEY غير مضبوط.")
-
-    url = "https://api.mistral.ai/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {MISTRAL_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": MISTRAL_MODEL,
-        "messages": [{"role": "user", "content": prompt}],
-    }
-
-    async with httpx.AsyncClient(timeout=90.0) as client:
-        response = await client.post(url, headers=headers, json=payload)
-        response.raise_for_status()
-        data = response.json()
-
-    choices = data.get("choices") or []
-    if not choices:
-        return ""
-    message = choices[0].get("message") or {}
-    return (message.get("content") or "").strip()
-
-
-async def handle_channel_archive_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """يلتقط ملف أو رسالة أرشيف السكرتير المرسلة في القناة الخاصة."""
-    msg = update.channel_post or update.edited_channel_post
-    if not msg or ARCHIVE_CHANNEL_ID is None or msg.chat.id != ARCHIVE_CHANNEL_ID:
-        return
-
-    if msg.document:
-        doc = msg.document
-        file_name = doc.file_name or "secretary_archive.db"
-        try:
-            tg_file = await context.bot.get_file(doc.file_id)
-            raw_bytes = bytes(await tg_file.download_as_bytearray())
-            text = await asyncio.to_thread(parse_archive_bytes, file_name, raw_bytes)
-            if text:
-                SECRETARY_ARCHIVE_DATA["name"] = file_name
-                SECRETARY_ARCHIVE_DATA["content"] = text
-                logger.info("تم تحديث ملف أرشيف السكرتير من القناة: %s", file_name)
-        except Exception as exc:
-            logger.exception("تعذر قراءة ملف الأرشيف من القناة: %s", exc)
-    elif msg.text:
-        SECRETARY_ARCHIVE_DATA["name"] = "channel_note"
-        SECRETARY_ARCHIVE_DATA["content"] = msg.text.strip()[:12000]
-        logger.info("تم تحديث نص أرشيف السكرتير من القناة.")
-
-
-BROWSER_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
-}
-
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
-BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
-
-
-def _strip_tags(text: str) -> str:
-    text = re.sub(r"<[^>]+>", "", text or "")
-    return (
-        text.replace("&amp;", "&")
-        .replace("&quot;", '"')
-        .replace("&#x27;", "'")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .strip()
-    )
-
-
-def _clean_ddg_href(href: str) -> str:
-    href = href.replace("&amp;", "&")
-    if href.startswith("//"):
-        href = "https:" + href
-    if "uddg=" in href:
-        qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
-        if "uddg" in qs:
-            return qs["uddg"][0]
-    return href
-
-
-def _search_tavily(query: str, max_results: int) -> list[dict[str, str]]:
-    if not TAVILY_API_KEY:
-        return []
-    try:
-        with httpx.Client(timeout=25.0) as client:
-            resp = client.post(
-                "https://api.tavily.com/search",
-                json={"api_key": TAVILY_API_KEY, "query": query, "max_results": max_results},
+                """
             )
-            resp.raise_for_status()
-            data = resp.json()
-        return [
-            {"title": r.get("title", ""), "href": r.get("url", ""), "body": r.get("content", "")[:500]}
-            for r in data.get("results", [])
-            if r.get("url")
-        ]
-    except Exception as exc:
-        logger.warning("Tavily search failed: %s", exc)
-        return []
-
-
-def _search_brave(query: str, max_results: int) -> list[dict[str, str]]:
-    if not BRAVE_API_KEY:
-        return []
-    try:
-        with httpx.Client(timeout=25.0) as client:
-            resp = client.get(
-                "https://api.search.brave.com/res/v1/web/search",
-                params={"q": query, "count": max_results},
-                headers={"X-Subscription-Token": BRAVE_API_KEY, "Accept": "application/json"},
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_id INTEGER NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+                """
             )
-            resp.raise_for_status()
-            data = resp.json()
-        return [
-            {"title": r.get("title", ""), "href": r.get("url", ""), "body": _strip_tags(r.get("description", ""))}
-            for r in (data.get("web") or {}).get("results", [])
-            if r.get("url")
-        ]
-    except Exception as exc:
-        logger.warning("Brave search failed: %s", exc)
-        return []
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pending_searches (
+                    token TEXT PRIMARY KEY,
+                    chat_id INTEGER NOT NULL,
+                    query TEXT NOT NULL,
+                    archive_records_json TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+                """
+            )
+            conn.commit()
 
+    @staticmethod
+    def _keys() -> Tuple[str, str]:
+        now = datetime.now(timezone.utc)
+        return now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
 
-def _search_ddg_html(query: str, max_results: int) -> list[dict[str, str]]:
-    results: list[dict[str, str]] = []
-    try:
-        with httpx.Client(timeout=20.0, follow_redirects=True, headers=BROWSER_HEADERS) as client:
-            resp = client.post("https://html.duckduckgo.com/html/", data={"q": query})
-            if resp.status_code != 200:
-                logger.warning("DDG html status %s", resp.status_code)
-                return []
-            html = resp.text
-
-        links = re.findall(
-            r'<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
-            html,
-            flags=re.DOTALL | re.IGNORECASE,
+    def _ensure_day_row(self, conn: sqlite3.Connection) -> Tuple[str, str]:
+        day_key, month_key = self._keys()
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO quota_usage (day_key, month_key)
+            VALUES (?, ?)
+            """,
+            (day_key, month_key),
         )
-        snippets = re.findall(
-            r'class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|td)>',
-            html,
-            flags=re.DOTALL | re.IGNORECASE,
-        )
-        for idx, (href, raw_title) in enumerate(links[:max_results]):
-            url = _clean_ddg_href(href)
-            title = _strip_tags(raw_title)
-            body = _strip_tags(snippets[idx]) if idx < len(snippets) else ""
-            if url.startswith("http") and title:
-                results.append({"title": title, "href": url, "body": body})
-    except Exception as exc:
-        logger.warning("DDG html failed: %s", exc)
-    return results
+        return day_key, month_key
+
+    def can_use_cloudflare(self, est_neurons: int = 200) -> bool:
+        with self._connect() as conn:
+            day_key, _ = self._ensure_day_row(conn)
+            row = conn.execute(
+                "SELECT cf_neurons_est FROM quota_usage WHERE day_key = ?",
+                (day_key,),
+            ).fetchone()
+            used = int(row["cf_neurons_est"]) if row else 0
+            return (used + est_neurons) <= CF_DAILY_NEURON_LIMIT
+
+    def record_cloudflare_usage(self, est_neurons: int = 200) -> None:
+        with self._connect() as conn:
+            day_key, _ = self._ensure_day_row(conn)
+            conn.execute(
+                """
+                UPDATE quota_usage
+                SET cf_calls = cf_calls + 1,
+                    cf_neurons_est = cf_neurons_est + ?
+                WHERE day_key = ?
+                """,
+                (max(1, int(est_neurons)), day_key),
+            )
+            conn.commit()
+
+    def can_use_gemini(self) -> bool:
+        with self._connect() as conn:
+            day_key, month_key = self._ensure_day_row(conn)
+            day_row = conn.execute(
+                "SELECT gemini_calls FROM quota_usage WHERE day_key = ?",
+                (day_key,),
+            ).fetchone()
+            month_row = conn.execute(
+                "SELECT COALESCE(SUM(gemini_calls), 0) AS total_m FROM quota_usage WHERE month_key = ?",
+                (month_key,),
+            ).fetchone()
+            day_used = int(day_row["gemini_calls"]) if day_row else 0
+            month_used = int(month_row["total_m"]) if month_row else 0
+            return (day_used < GEMINI_DAILY_REQ_LIMIT) and (month_used < GEMINI_MONTHLY_REQ_LIMIT)
+
+    def record_gemini_usage(self) -> None:
+        with self._connect() as conn:
+            day_key, _ = self._ensure_day_row(conn)
+            conn.execute(
+                """
+                UPDATE quota_usage
+                SET gemini_calls = gemini_calls + 1
+                WHERE day_key = ?
+                """,
+                (day_key,),
+            )
+            conn.commit()
+
+    def get_quota_summary(self) -> Dict[str, Any]:
+        with self._connect() as conn:
+            day_key, month_key = self._ensure_day_row(conn)
+            day_row = conn.execute(
+                "SELECT cf_calls, cf_neurons_est, gemini_calls FROM quota_usage WHERE day_key = ?",
+                (day_key,),
+            ).fetchone()
+            month_row = conn.execute(
+                """
+                SELECT COALESCE(SUM(cf_calls), 0) AS cf_m_calls,
+                       COALESCE(SUM(cf_neurons_est), 0) AS cf_m_neurons,
+                       COALESCE(SUM(gemini_calls), 0) AS gem_m_calls
+                FROM quota_usage WHERE month_key = ?
+                """,
+                (month_key,),
+            ).fetchone()
+            return {
+                "day_key": day_key,
+                "month_key": month_key,
+                "cf_day_calls": int(day_row["cf_calls"]) if day_row else 0,
+                "cf_day_neurons": int(day_row["cf_neurons_est"]) if day_row else 0,
+                "cf_day_limit": CF_DAILY_NEURON_LIMIT,
+                "gem_day_calls": int(day_row["gemini_calls"]) if day_row else 0,
+                "gem_day_limit": GEMINI_DAILY_REQ_LIMIT,
+                "gem_month_calls": int(month_row["gem_m_calls"]) if month_row else 0,
+                "gem_month_limit": GEMINI_MONTHLY_REQ_LIMIT,
+            }
+
+    def add_history(self, chat_id: int, role: str, content: str) -> None:
+        cleaned = (content or "").strip()
+        if not cleaned:
+            return
+        now_ts = int(time.time())
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO chat_history (chat_id, role, content, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (chat_id, role, cleaned[:1500], now_ts),
+            )
+            conn.execute(
+                """
+                DELETE FROM chat_history
+                WHERE chat_id = ?
+                  AND id NOT IN (
+                      SELECT id FROM chat_history
+                      WHERE chat_id = ?
+                      ORDER BY id DESC
+                      LIMIT 12
+                  )
+                """,
+                (chat_id, chat_id),
+            )
+            conn.commit()
+
+    def get_recent_history(self, chat_id: int, limit: int = 6) -> List[Dict[str, str]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT role, content FROM chat_history
+                WHERE chat_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (chat_id, limit),
+            ).fetchall()
+        ordered = list(reversed(rows))
+        return [{"role": r["role"], "content": r["content"]} for r in ordered]
+
+    def save_pending_search(
+        self, token: str, chat_id: int, query: str, archive_records: List[Dict[str, Any]]
+    ) -> None:
+        now_ts = int(time.time())
+        cutoff = now_ts - PENDING_TTL_SECONDS
+        with self._connect() as conn:
+            conn.execute("DELETE FROM pending_searches WHERE created_at < ?", (cutoff,))
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO pending_searches
+                    (token, chat_id, query, archive_records_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    token,
+                    chat_id,
+                    query,
+                    json.dumps(archive_records, ensure_ascii=False),
+                    now_ts,
+                ),
+            )
+            conn.commit()
+
+    def pop_pending_search(self, token: str, chat_id: int) -> Optional[Dict[str, Any]]:
+        now_ts = int(time.time())
+        cutoff = now_ts - PENDING_TTL_SECONDS
+        with self._connect() as conn:
+            conn.execute("DELETE FROM pending_searches WHERE created_at < ?", (cutoff,))
+            row = conn.execute(
+                """
+                SELECT token, chat_id, query, archive_records_json, created_at
+                FROM pending_searches
+                WHERE token = ? AND chat_id = ?
+                """,
+                (token, chat_id),
+            ).fetchone()
+            if not row:
+                return None
+            conn.execute("DELETE FROM pending_searches WHERE token = ?", (token,))
+            conn.commit()
+            return {
+                "token": row["token"],
+                "chat_id": int(row["chat_id"]),
+                "query": row["query"],
+                "archive_records": json.loads(row["archive_records_json"]),
+            }
+
+    def discard_pending_search(self, token: str, chat_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM pending_searches WHERE token = ? AND chat_id = ?",
+                (token, chat_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
 
-def _search_ddg_lite(query: str, max_results: int) -> list[dict[str, str]]:
-    results: list[dict[str, str]] = []
-    try:
-        with httpx.Client(timeout=20.0, follow_redirects=True, headers=BROWSER_HEADERS) as client:
-            resp = client.post("https://lite.duckduckgo.com/lite/", data={"q": query})
-            if resp.status_code != 200:
-                logger.warning("DDG lite status %s", resp.status_code)
-                return []
-            html = resp.text
+# ==============================================================================
+# مستخرج أرشيف السكرتير المحلي (SQLite + ملف نصي + التقاط من القناة)
+# ==============================================================================
+class ArchiveReader:
+    """يقرأ ويبحث في أرشيف السكرتير المجمع من قنوات تيليجرام محلياً."""
 
-        links = re.findall(
-            r"<a[^>]*href=[\"']([^\"']+)[\"'][^>]*class=[\"']result-link[\"'][^>]*>(.*?)</a>"
-            r"|<a[^>]*class=[\"']result-link[\"'][^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
-            html,
-            flags=re.DOTALL | re.IGNORECASE,
-        )
-        snippets = re.findall(
-            r"class=[\"']result-snippet[\"'][^>]*>(.*?)</td>",
-            html,
-            flags=re.DOTALL | re.IGNORECASE,
-        )
-        for idx, m in enumerate(links[:max_results]):
-            href = m[0] or m[2]
-            raw_title = m[1] or m[3]
-            url = _clean_ddg_href(href)
-            title = _strip_tags(raw_title)
-            body = _strip_tags(snippets[idx]) if idx < len(snippets) else ""
-            if url.startswith("http") and title:
-                results.append({"title": title, "href": url, "body": body})
-    except Exception as exc:
-        logger.warning("DDG lite failed: %s", exc)
-    return results
+    ARABIC_STOPWORDS = {
+        "في", "من", "على", "الى", "إلى", "عن", "مع", "هذا", "هذه", "ذلك",
+        "تلك", "التي", "الذي", "الذين", "ما", "ماذا", "كيف", "لماذا", "متى",
+        "هل", "كان", "كانت", "يكون", "أو", "او", "و", "ثم", "قد", "لقد",
+        "كل", "بعض", "غير", "بين", "عند", "حتى", "إذا", "اذا", "لو", "لم",
+        "لن", "لا", "نعم", "انا", "أنا", "أنت", "هو", "هي", "هم", "عن",
+        "شيء", "معلومات", "تفاصيل", "عن", "لي", "لك", "به", "بها",
+    }
 
+    def __init__(self, db_path: str, txt_path: str):
+        self.db_path = db_path
+        self.txt_path = txt_path
+        self._ensure_archive_db()
 
-def _decode_bing_href(href: str) -> str:
-    href = href.replace("&amp;", "&")
-    if "bing.com/ck/a" in href:
-        qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
-        u = (qs.get("u") or [""])[0]
-        if u.startswith("a1"):
-            u = u[2:]
+    def _ensure_archive_db(self) -> None:
+        if not self.db_path:
+            return
+        with sqlite3.connect(self.db_path, timeout=30) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS archive_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source_channel TEXT,
+                    message_id INTEGER,
+                    message_date TEXT,
+                    content TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    def ingest_channel_message(
+        self, source_channel: str, message_id: Optional[int], message_date: str, content: str
+    ) -> None:
+        text = (content or "").strip()
+        if not text:
+            return
+        now_ts = int(time.time())
+        with sqlite3.connect(self.db_path, timeout=30) as conn:
+            conn.execute(
+                """
+                INSERT INTO archive_messages (source_channel, message_id, message_date, content, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (source_channel, message_id, message_date, text, now_ts),
+            )
+            conn.commit()
+
+    @classmethod
+    def extract_keywords(cls, query: str) -> List[str]:
+        cleaned = re.sub(r"[^\w؀-ۿ\s]+", " ", query.lower())
+        parts = [p.strip() for p in cleaned.split() if len(p.strip()) >= 2]
+        keywords = [p for p in parts if p not in cls.ARABIC_STOPWORDS]
+        return keywords[:8] if keywords else parts[:5]
+
+    def search(self, query: str, extra_keywords: Optional[List[str]] = None, limit: int = 8) -> List[Dict[str, Any]]:
+        keywords = self.extract_keywords(query)
+        if extra_keywords:
+            for kw in extra_keywords:
+                k = kw.strip().lower()
+                if len(k) >= 2 and k not in keywords:
+                    keywords.append(k)
+        keywords = keywords[:10]
+
+        candidates: List[Dict[str, Any]] = []
+
+        # 1. البحث في قاعدة بيانات SQLite للأرشيف
+        if self.db_path and os.path.exists(self.db_path):
             try:
-                u += "=" * (-len(u) % 4)
-                return base64.urlsafe_b64decode(u).decode("utf-8", errors="replace")
-            except Exception:
-                return ""
-    return href
+                with sqlite3.connect(self.db_path, timeout=30) as conn:
+                    conn.row_factory = sqlite3.Row
+                    tables = [
+                        r["name"]
+                        for r in conn.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        ).fetchall()
+                    ]
+                    for tbl in tables:
+                        if tbl == "sqlite_sequence":
+                            continue
+                        cols = [
+                            r["name"]
+                            for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+                        ]
+                        text_cols = [
+                            c
+                            for c in cols
+                            if any(
+                                hint in c.lower()
+                                for hint in ("text", "content", "body", "message", "title", "note", "data")
+                            )
+                        ]
+                        if not text_cols:
+                            continue
 
+                        source_col = next(
+                            (c for c in cols if "channel" in c.lower() or "source" in c.lower()),
+                            None,
+                        )
+                        date_col = next(
+                            (c for c in cols if "date" in c.lower() or "time" in c.lower() or "created" in c.lower()),
+                            None,
+                        )
 
-def _search_bing(query: str, max_results: int) -> list[dict[str, str]]:
-    results: list[dict[str, str]] = []
-    try:
-        with httpx.Client(timeout=20.0, follow_redirects=True, headers=BROWSER_HEADERS) as client:
-            resp = client.get("https://www.bing.com/search", params={"q": query, "count": max_results * 2})
-            if resp.status_code != 200:
-                logger.warning("Bing status %s", resp.status_code)
-                return []
-            html = resp.text
+                        if keywords:
+                            like_clauses = []
+                            params: List[Any] = []
+                            for kw in keywords:
+                                sub_or = [f"LOWER(CAST({c} AS TEXT)) LIKE ?" for c in text_cols]
+                                like_clauses.append("(" + " OR ".join(sub_or) + ")")
+                                params.extend([f"%{kw}%"] * len(text_cols))
+                            where_sql = " WHERE " + " OR ".join(like_clauses)
+                            sql = f"SELECT * FROM {tbl}{where_sql} ORDER BY rowid DESC LIMIT 60"
+                            rows = conn.execute(sql, params).fetchall()
+                        else:
+                            rows = conn.execute(f"SELECT * FROM {tbl} ORDER BY rowid DESC LIMIT 20").fetchall()
 
-        blocks = re.findall(
-            r'<li[^>]*class="[^"]*b_algo[^"]*"[^>]*>(.*?)</li>',
-            html,
-            flags=re.DOTALL | re.IGNORECASE,
-        )
-        for block in blocks:
-            m = re.search(r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', block, flags=re.DOTALL | re.IGNORECASE)
-            if not m:
+                        for r in rows:
+                            row_dict = dict(r)
+                            combined_text = " | ".join(
+                                str(row_dict.get(c, "")).strip()
+                                for c in text_cols
+                                if row_dict.get(c) is not None and str(row_dict.get(c)).strip()
+                            )
+                            if not combined_text:
+                                continue
+                            src_val = str(row_dict.get(source_col, tbl)) if source_col else tbl
+                            dt_val = str(row_dict.get(date_col, "")) if date_col else ""
+                            candidates.append(
+                                {
+                                    "source": src_val,
+                                    "date": dt_val,
+                                    "text": combined_text[:900],
+                                }
+                            )
+            except Exception as exc:
+                logger.warning("Archive SQLite search warning: %s", exc)
+
+        # 2. البحث في الملف النصي الاحتياطي للأرشيف إن وجد
+        if self.txt_path and os.path.exists(self.txt_path):
+            try:
+                with open(self.txt_path, "r", encoding="utf-8", errors="ignore") as f:
+                    raw_content = f.read()
+                blocks = [b.strip() for b in re.split(r"\n\s*\n+|---+", raw_content) if b.strip()]
+                if not blocks and raw_content.strip():
+                    blocks = [line.strip() for line in raw_content.splitlines() if line.strip()]
+                for blk in reversed(blocks[-500:]):
+                    low = blk.lower()
+                    if not keywords or any(kw in low for kw in keywords):
+                        candidates.append(
+                            {
+                                "source": os.path.basename(self.txt_path),
+                                "date": "",
+                                "text": blk[:900],
+                            }
+                        )
+            except Exception as exc:
+                logger.warning("Archive TXT search warning: %s", exc)
+
+        # تسجيل النقاط وحذف التكرار
+        scored: List[Tuple[int, Dict[str, Any]]] = []
+        seen_texts = set()
+        for item in candidates:
+            norm_key = item["text"][:220].strip().lower()
+            if not norm_key or norm_key in seen_texts:
                 continue
-            url = _decode_bing_href(m.group(1))
-            title = _strip_tags(m.group(2))
-            p = re.search(r"<p[^>]*>(.*?)</p>", block, flags=re.DOTALL | re.IGNORECASE)
-            body = _strip_tags(p.group(1)) if p else ""
-            if url.startswith("http") and title:
-                results.append({"title": title, "href": url, "body": body})
-            if len(results) >= max_results:
-                break
-    except Exception as exc:
-        logger.warning("Bing failed: %s", exc)
-    return results
+            seen_texts.add(norm_key)
+            low_t = item["text"].lower()
+            score = sum(1 for kw in keywords if kw in low_t)
+            scored.append((score, item))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in scored[:limit]]
 
 
-def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
-    """بحث متعدد المصادر: Tavily/Brave (إن توفر مفتاح) ثم DDG ثم Bing."""
-    engines = (_search_tavily, _search_brave, _search_ddg_html, _search_ddg_lite, _search_bing)
-    for engine in engines:
-        try:
-            results = engine(query, max_results)
-        except BaseException as exc:  # noqa: BLE001
-            logger.warning("%s crashed: %s", engine.__name__, exc)
-            continue
-        if results:
-            logger.info("Search '%s' served by %s (%d results)", query, engine.__name__, len(results))
-            return results
-    logger.warning("All search engines returned nothing for '%s'", query)
-    return []
+# ==============================================================================
+# عميل Cloudflare Workers AI وعميل Gemini API للبحث الخارجي
+# ==============================================================================
+class CloudflareAIClient:
+    """قائد التفكير، تقييم كفاية الأرشيف، وتنسيق الإجابة النهائية."""
 
+    def __init__(self, account_id: str, api_token: str, model: str, state: StateManager):
+        self.account_id = account_id
+        self.api_token = api_token
+        self.model = model
+        self.state = state
 
-async def generate_search_queries(request_text: str, archive_text: str) -> list[str]:
-    if not MISTRAL_API_KEY:
-        return [request_text]
+    @property
+    def configured(self) -> bool:
+        return bool(self.account_id and self.api_token and self.model)
 
-    archive_section = (
-        f"معلومات من ملف أرشيف السكرتير:\n{archive_text[:4000]}\n\n"
-        if archive_text
-        else ""
-    )
-    prompt = (
-        "أنت مساعد بحثي ذكي. ادمج معلومات أرشيف السكرتير (إن وُجدت) مع طلب المستخدم "
-        "لتوليد 3 استعلامات بحث قصيرة ودقيقة لمحرك البحث (باللغة المناسبة للموضوع، "
-        "دون ترقيم زائد أو شرح). أعد النتيجة كقائمة JSON من نصوص فقط.\n\n"
-        f"{archive_section}"
-        f"طلب المستخدم: {request_text}"
-    )
-    try:
-        content = await call_mistral(prompt)
-        cleaned = content.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        parsed = json.loads(cleaned)
-        if isinstance(parsed, list):
-            queries = [str(q).strip() for q in parsed if str(q).strip()]
-            if queries:
-                return queries[:3]
-    except Exception:
-        pass
-    return [request_text]
+    @staticmethod
+    def _estimate_neurons(prompt_text: str, output_text: str = "") -> int:
+        total_chars = len(prompt_text) + len(output_text)
+        est_tokens = max(50, total_chars // 4)
+        return max(120, int(est_tokens * 0.6))
 
+    async def call_chat(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.25,
+        max_tokens: int = 1200,
+    ) -> Optional[str]:
+        if not self.configured:
+            return None
 
-async def synthesize_organized_response(
-    request_text: str,
-    archive_text: str,
-    sources: list[dict[str, str]],
-) -> str:
-    if not MISTRAL_API_KEY:
-        lines = [f"الطلب: {request_text}\n", "نتائج البحث:\n"]
-        for idx, s in enumerate(sources, start=1):
-            lines.append(f"{idx}. {s['title']}\n{s['body']}\n{s['href']}\n")
-        return "\n".join(lines)
+        est_in = self._estimate_neurons(system_prompt + "
+" + user_prompt, "")
+        if not self.state.can_use_cloudflare(est_in):
+            logger.info("Cloudflare daily neuron quota reached.")
+            return None
 
-    formatted_sources = "\n".join(
-        f"- [{i}] العنوان: {s['title']} | الرابط: {s['href']} | الملخص: {s['body']}"
-        for i, s in enumerate(sources, start=1)
-    )
-    archive_block = (
-        f"محتوى ملف أرشيف السكرتير:\n{archive_text[:6000]}\n\n"
-        if archive_text
-        else "لا يوجد ملف أرشيف سكرتير محمّل حالياً.\n\n"
-    )
-    prompt = (
-        "أنت سكرتير وباحث منظّم للغاية. استخدم معلومات ملف أرشيف السكرتير ونتائج البحث "
-        "للإجابة عن طلب المستخدم، ثم رتّب الإجابة والنتائج بدقة حسب التنظيم أو الصيغة "
-        "التي طلبها المستخدم. أشر إلى أرقام المصادر [1]، [2]، إلخ عند الاستناد لنتائج البحث، "
-        "وميّز بوضوح بين معلومات الأرشيف وما جاء من نتائج البحث دون اختلاق معلومات غير موجودة.\n\n"
-        f"{archive_block}"
-        f"طلب المستخدم وطريقة التنظيم المطلوبة:\n{request_text}\n\n"
-        f"نتائج البحث:\n{formatted_sources}"
-    )
-    text = await call_mistral(prompt)
-    return text or "تعذر إنشاء التقرير المنظّم."
-
-
-async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_authorized(update) or not update.message:
-        return
-    archive_status = (
-        f"محمّل ({SECRETARY_ARCHIVE_DATA['name']})"
-        if SECRETARY_ARCHIVE_DATA["content"]
-        else "غير محمّل بعد (أرسل أو أعد توجيه ملف الأرشيف في القناة الخاصة)"
-    )
-    await update.message.reply_text(
-        "أهلاً بك! أرسل طلبك مع طريقة التنظيم المطلوبة وسأدمجه مع أرشيف السكرتير وأبحث وأرتّب لك الإجابة.\n"
-        f"حالة ملف أرشيف السكرتير: {archive_status}\n\n"
-        "الأوامر المتاحة:\n"
-        "/start - بدء الاستخدام\n"
-        "/archive - عرض آخر الأبحاث المحفوظة\n"
-        "/secretary - عرض حالة ملف أرشيف السكرتير المحمّل"
-    )
-
-
-async def secretary_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_authorized(update) or not update.message:
-        return
-    if not SECRETARY_ARCHIVE_DATA["content"]:
-        await update.message.reply_text(
-            "لم يتم التقاط ملف أرشيف السكرتير بعد.\n"
-            "تأكد من إضافة البوت كمشرف في القناة الخاصة، ثم أرسل الملف أو أعد توجيهه داخل القناة."
+        url = (
+            f"https://api.cloudflare.com/client/v4/accounts/"
+            f"{self.account_id}/ai/run/{self.model}"
         )
-        return
-    preview = SECRETARY_ARCHIVE_DATA["content"][:500]
-    await update.message.reply_text(
-        f"📁 ملف الأرشيف النشط: {SECRETARY_ARCHIVE_DATA['name']}\n"
-        f"الطول المحفوظ: {len(SECRETARY_ARCHIVE_DATA['content'])} حرف\n\n"
-        f"مقتطف:\n{preview}"
-    )
+        headers = {
+            "Authorization": f"Bearer {self.api_token}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=35.0) as client:
+                resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code != 200:
+                logger.warning("Cloudflare API status %s: %s", resp.status_code, resp.text[:300])
+                return None
+
+            data = resp.json()
+            if not data.get("success", True):
+                logger.warning("Cloudflare API unsuccessful payload: %s", str(data)[:300])
+                return None
+
+            result = data.get("result", {})
+            reply_text = ""
+            if isinstance(result, dict):
+                if isinstance(result.get("response"), str):
+                    reply_text = result["response"].strip()
+                elif isinstance(result.get("choices"), list) and result["choices"]:
+                    msg = result["choices"][0].get("message", {})
+                    reply_text = (msg.get("content") or "").strip()
+
+            if not reply_text:
+                return None
+
+            used_neurons = self._estimate_neurons(system_prompt + "
+" + user_prompt, reply_text)
+            self.state.record_cloudflare_usage(used_neurons)
+            return reply_text
+        except Exception as exc:
+            logger.warning("Cloudflare call error: %s", exc)
+            return None
+
+    async def plan_and_assess_archive(
+        self,
+        query: str,
+        history: List[Dict[str, str]],
+        archive_records: List[Dict[str, Any]],
+        force_external: bool,
+    ) -> Dict[str, Any]:
+        """يحلل الاستفهام والسياق والسجلات المستخرجة من الأرشيف ويحدد الحاجة لبحث خارجي."""
+        history_txt = "
+".join(
+            f"- {h['role']}: {h['content'][:220]}" for h in history[-4:]
+        ) or "لا يوجد سياق سابق."
+
+        if archive_records:
+            arch_txt = "
+".join(
+                f"[{i+1}] (مصدر: {r.get('source', 'أرشيف')} | تاريخ: {r.get('date', '-')}) {r.get('text', '')[:380]}"
+                for i, r in enumerate(archive_records[:6])
+            )
+        else:
+            arch_txt = "لا توجد سجلات مطابقة في الأرشيف."
+
+        sys_prompt = (
+            "أنت مساعد ذكي مفكر ومنسق بيانات عربي. مهمتك تحليل طلب المستخدم وسياق المحادثة "
+            "والسجلات المستخرجة من أرشيف قنوات تيليجرام، ثم إرجاع JSON صالح فقط بدون أي نص خارج JSON.
+"
+            "الصيغة المطلوبة:
+"
+            "{
+"
+            '  "refined_query": "صياغة واضحة ومباشرة للسؤال أو البحث",
+'
+            '  "extra_keywords": ["كلمة1", "كلمة2"],
+'
+            '  "archive_sufficient": true أو false,
+'
+            '  "missing_info_reason": "سبب النقص أو الحاجة للبحث الخارجي إن وجد",
+'
+            '  "suggested_format": "نقاط أو جدول أو بيانات أو ملخص"
+'
+            "}
+"
+            "قواعد:
+"
+            "- لا تختلق معلومات غير موجودة في السجلات.
+"
+            "- إذا كانت السجلات فارغة أو غير كافية للإجابة الدقيقة عن الطلب، اجعل archive_sufficient = false."
+        )
+        usr_prompt = (
+            f"سياق المحادثة الأخير:
+{history_txt}
+
+"
+            f"طلب المستخدم الحالي:
+{query}
+
+"
+            f"بحث خارجي إجباري: {'نعم' if force_external else 'لا'}
+
+"
+            f"السجلات المستخرجة من الأرشيف:
+{arch_txt}"
+        )
+
+        raw = await self.call_chat(sys_prompt, usr_prompt, temperature=0.15, max_tokens=500)
+        fallback = {
+            "refined_query": query,
+            "extra_keywords": [],
+            "archive_sufficient": bool(archive_records) and not force_external,
+            "missing_info_reason": (
+                "لم يتم العثور على سجلات كافية في الأرشيف لتغطية الاستفهام بالكامل."
+                if not archive_records
+                else "قد تفيد نتائج بحث خارجية لتأكيد أو توسيع المعلومات المتوفرة."
+            ),
+            "suggested_format": "نقاط",
+        }
+        if not raw:
+            return fallback
+
+        try:
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            json_str = match.group(0) if match else raw
+            parsed = json.loads(json_str)
+            if isinstance(parsed, dict):
+                return {
+                    "refined_query": str(parsed.get("refined_query") or query).strip(),
+                    "extra_keywords": [
+                        str(k) for k in (parsed.get("extra_keywords") or []) if str(k).strip()
+                    ][:6],
+                    "archive_sufficient": bool(parsed.get("archive_sufficient", False)) and not force_external,
+                    "missing_info_reason": str(
+                        parsed.get("missing_info_reason") or fallback["missing_info_reason"]
+                    ).strip(),
+                    "suggested_format": str(parsed.get("suggested_format") or "نقاط").strip(),
+                }
+        except Exception as exc:
+            logger.warning("Failed to parse Cloudflare plan JSON: %s", exc)
+
+        return fallback
+
+    async def format_final_answer(
+        self,
+        query: str,
+        archive_records: List[Dict[str, Any]],
+        external_research: Optional[Dict[str, Any]] = None,
+        suggested_format: str = "نقاط",
+        only_archive_mode: bool = False,
+    ) -> Optional[str]:
+        """ينظم الإجابة النهائية (نقاط / جدول / بيانات) مع فصل واضح بين الأرشيف والبحث الخارجي."""
+        if archive_records:
+            arch_block = "
+".join(
+                f"- [{r.get('source', 'أرشيف')}] ({r.get('date', '')}): {r.get('text', '')[:500]}"
+                for r in archive_records[:8]
+            )
+        else:
+            arch_block = "لا توجد سجلات مطابقة في الأرشيف."
+
+        ext_block = "لم يُنفّذ بحث خارجي."
+        if external_research and external_research.get("text"):
+            sources = external_research.get("sources") or []
+            src_lines = "
+".join(
+                f"  * {s.get('title', 'مصدر')}: {s.get('url', '')}" for s in sources[:6]
+            )
+            ext_block = (
+                f"نتائج البحث الخارجي (Gemini):
+{external_research['text'][:2400]}
+"
+                f"المصادر والروابط:
+{src_lines if src_lines else 'غير مرفقة'}"
+            )
+
+        sys_prompt = (
+            "أنت منسق إجابات احترافي ودقيق باللغة العربية.
+"
+            "مهمتك ترتيب المعلومات المتاحة للإجابة عن طلب المستخدم بأسلوب واضح ومنظم "
+            "(نقاط مرتبة، أو جدول Markdown عند المقارنة/البيانات المتعددة، أو بيانات منظمة) "
+            "بحسب طبيعة الاستفهام والشكل المقترح.
+"
+            "قواعد صارمة لمنع التحريف:
+"
+            "1. اعتمد حصراً على السجلات والمعلومات المقدمة لك، ولا تختلق أرقاماً أو أسماء أو وقائع غير موجودة.
+"
+            "2. فرّق بوضوح بين (ما ورد في أرشيف السكرتير) و(ما ورد من البحث الخارجي).
+"
+            "3. إذا كان only_archive_mode = true، اعتمد على الأرشيف فقط واذكر بوضوح ما لم يتوفر فيه دون اختلاق.
+"
+            "4. حافظ على الروابط الفعلية إن وُجدت في نتائج البحث الخارجي."
+        )
+        usr_prompt = (
+            f"الاستفهام:
+{query}
+
+"
+            f"الشكل المناسب المقترح: {suggested_format}
+"
+            f"الاعتماد على الأرشيف فقط: {'نعم' if only_archive_mode else 'لا'}
+
+"
+            f"بيانات الأرشيف:
+{arch_block}
+
+"
+            f"بيانات البحث الخارجي:
+{ext_block}"
+        )
+
+        return await self.call_chat(sys_prompt, usr_prompt, temperature=0.2, max_tokens=1400)
 
 
-async def archive_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_authorized(update) or not update.message or not update.effective_chat:
-        return
-    chat_id = update.effective_chat.id
-    items = RESEARCH_ARCHIVE.get(chat_id, [])
-    if not items:
-        await update.message.reply_text("لا توجد أبحاث محفوظة في الأرشيف بعد.")
-        return
+class GeminiResearchClient:
+    """ينفذ البحث الخارجي عبر Gemini API (مع Google Search Grounding عند توفره)."""
 
-    lines = ["📚 آخر الأبحاث المحفوظة:\n"]
-    for idx, entry in enumerate(reversed(items[-5:]), start=1):
-        lines.append(f"{idx}. {entry['topic']} ({len(entry['sources'])} مصادر)")
-    await update.message.reply_text("\n".join(lines))
+    def __init__(self, api_key: str, model: str, state: StateManager):
+        self.api_key = api_key
+        self.model = model
+        self.state = state
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key and self.model)
+
+    async def search_external(self, query: str) -> Dict[str, Any]:
+        if not self.configured:
+            return {
+                "ok": False,
+                "error": "مفتاح GEMINI_API_KEY غير مضبوط في متغيرات البيئة.",
+                "text": "",
+                "sources": [],
+            }
+
+        if not self.state.can_use_gemini():
+            return {
+                "ok": False,
+                "error": "تم بلوغ حد الحصة المحدد لـ Gemini في عدّاد البوت.",
+                "text": "",
+                "sources": [],
+            }
+
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:generateContent?key={self.api_key}"
+        )
+        prompt_text = (
+            "ابحث بدقة وأجب عن الاستفهام التالي مع ذكر الحقائق والروابط والمصادر الواضحة "
+            "وتجنب التخمين غير المدعوم:
+"
+            f"{query}"
+        )
+
+        # المحاولة الأولى مع تفعيل Google Search Grounding
+        payload_with_grounding = {
+            "contents": [{"parts": [{"text": prompt_text}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {"temperature": 0.2},
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=40.0) as client:
+                resp = await client.post(url, json=payload_with_grounding)
+                # إذا رفضت الطبقة المجانية أداة google_search، نجرب بدونها كمسار احتياطي داخل Gemini
+                if resp.status_code in (400, 403) and "google_search" in resp.text.lower():
+                    payload_plain = {
+                        "contents": [{"parts": [{"text": prompt_text}]}],
+                        "generationConfig": {"temperature": 0.2},
+                    }
+                    resp = await client.post(url, json=payload_plain)
+
+            if resp.status_code != 200:
+                logger.warning("Gemini API status %s: %s", resp.status_code, resp.text[:300])
+                return {
+                    "ok": False,
+                    "error": f"تعذر إتمام البحث الخارجي عبر Gemini (رمز الحالة: {resp.status_code}).",
+                    "text": "",
+                    "sources": [],
+                }
+
+            self.state.record_gemini_usage()
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                return {
+                    "ok": False,
+                    "error": "لم يُرجع Gemini نتائج صالحة لهذا الاستفهام.",
+                    "text": "",
+                    "sources": [],
+                }
+
+            cand = candidates[0]
+            parts = (cand.get("content") or {}).get("parts") or []
+            text_out = "
+".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
+
+            sources: List[Dict[str, str]] = []
+            grounding_meta = cand.get("groundingMetadata") or {}
+            for chunk in grounding_meta.get("groundingChunks") or []:
+                web_info = (chunk or {}).get("web") or {}
+                uri = (web_info.get("uri") or "").strip()
+                title = (web_info.get("title") or "مصدر ويب").strip()
+                if uri and all(s["url"] != uri for s in sources):
+                    sources.append({"title": title, "url": uri})
+
+            return {
+                "ok": bool(text_out),
+                "error": "" if text_out else "النص المُرجع من Gemini فارغ.",
+                "text": text_out,
+                "sources": sources,
+            }
+        except Exception as exc:
+            logger.warning("Gemini search exception: %s", exc)
+            return {
+                "ok": False,
+                "error": f"حدث خطأ أثناء الاتصال بـ Gemini: {exc}",
+                "text": "",
+                "sources": [],
+            }
 
 
-async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_authorized(update) or not update.message or not update.message.text or not update.effective_chat:
-        return
+# ==============================================================================
+# منسق الردود المجانية المحلية (Fallback) وتقسيم رسائل تيليجرام
+# ==============================================================================
+def format_free_local_report(query: str, archive_records: List[Dict[str, Any]], note: str = "") -> str:
+    lines: List[str] = []
+    if note:
+        lines.append(f"⚠️ _{note}_
+")
+    lines.append(f"📁 **النتائج المتوفرة من أرشيف السكرتير لطلب:** `{query}`
+")
 
-    request_text = update.message.text.strip()
-    if not request_text:
-        return
+    if not archive_records:
+        lines.append("لم يتم العثور على سجلات مطابقة في الأرشيف المحلي.")
+        return "
+".join(lines)
 
-    archive_text = SECRETARY_ARCHIVE_DATA.get("content", "")
-    status_msg = await update.message.reply_text("📁 جاري دمج أرشيف السكرتير وتجهيز استعلامات البحث...")
+    for idx, rec in enumerate(archive_records[:6], start=1):
+        src = rec.get("source", "أرشيف")
+        dt = rec.get("date", "")
+        meta = f" — {src}" + (f" ({dt})" if dt else "")
+        txt = (rec.get("text") or "").strip()
+        if len(txt) > 420:
+            txt = txt[:420].rstrip() + "..."
+        lines.append(f"**{idx}.**{meta}
+{txt}
+")
 
-    try:
-        queries = await generate_search_queries(request_text, archive_text)
-        await status_msg.edit_text(f"🌐 جاري البحث في الويب ({len(queries)} استعلامات)...")
+    return "
+".join(lines).strip()
 
-        all_results: list[dict[str, str]] = []
-        seen_urls: set[str] = set()
-        for q in queries:
-            found = await asyncio.to_thread(search_duckduckgo, q, 4)
-            for item in found:
-                url = item.get("href", "")
-                if url and url not in seen_urls:
-                    seen_urls.add(url)
-                    all_results.append(item)
 
-        if not all_results:
-            await status_msg.edit_text("لم أجد نتائج بحث كافية لهذا الطلب. جرّب صياغة أخرى.")
+def split_telegram_message(text: str, limit: int = 3900) -> List[str]:
+    clean = (text or "").strip()
+    if not clean:
+        return ["لا توجد نتيجة لعرضها."]
+    if len(clean) <= limit:
+        return [clean]
+
+    chunks: List[str] = []
+    current = ""
+    for para in clean.split("
+
+"):
+        candidate = (current + "
+
+" + para) if current else para
+        if len(candidate) <= limit:
+            current = candidate
+        else:
+            if current:
+                chunks.append(current)
+                current = ""
+            if len(para) <= limit:
+                current = para
+            else:
+                for i in range(0, len(para), limit):
+                    chunks.append(para[i : i + limit])
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def parse_force_search_query(raw_text: str) -> Tuple[bool, str]:
+    text = (raw_text or "").strip()
+    low = text.lower()
+    for prefix in FORCE_SEARCH_PREFIXES:
+        p_low = prefix.lower()
+        if low == p_low.strip():
+            return True, ""
+        if low.startswith(p_low):
+            cleaned = text[len(prefix) :].lstrip(":：- 	
+")
+            return True, cleaned.strip()
+    return False, text
+
+
+# ==============================================================================
+# معالجات أوامر وأحداث بوت تيليجرام
+# ==============================================================================
+class BotHandlers:
+    def __init__(
+        self,
+        state: StateManager,
+        archive: ArchiveReader,
+        cf_client: CloudflareAIClient,
+        gemini_client: GeminiResearchClient,
+    ):
+        self.state = state
+        self.archive = archive
+        self.cf = cf_client
+        self.gemini = gemini_client
+
+    @staticmethod
+    def _is_authorized(update: Update) -> bool:
+        if not ALLOWED_CHAT_IDS:
+            return True
+        chat = update.effective_chat
+        return bool(chat and chat.id in ALLOWED_CHAT_IDS)
+
+    async def send_long_reply(
+        self, update: Update, text: str, reply_markup: Optional[InlineKeyboardMarkup] = None
+    ) -> None:
+        target_msg = update.effective_message
+        if not target_msg:
+            return
+        parts = split_telegram_message(text)
+        for idx, part in enumerate(parts):
+            markup = reply_markup if idx == len(parts) - 1 else None
+            try:
+                await target_msg.reply_text(
+                    part,
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=markup,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                # في حال وجود رمز Markdown غير متوازن، نرسل كنص عادي لضمان وصول الرد
+                await target_msg.reply_text(
+                    part,
+                    reply_markup=markup,
+                    disable_web_page_preview=True,
+                )
+
+    async def cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
+        q = self.state.get_quota_summary()
+        msg = (
+            "🤖 **أهلاً بك في مساعد أرشيف السكرتير الذكي**
+
+"
+            "• **الاستفهام العادي:** يقرأ السياق ويستخرج من أرشيف القنوات المجمّعة عبر **Cloudflare Workers AI** وينسق الإجابة (نقاط / جدول / بيانات). إذا وجد نقصاً يعرض المتوفر ويخيرك بين البحث الخارجي أو الاكتفاء بالأرشيف.
+"
+            "• **البحث الإجباري:** ابدأ رسالتك بكلمة `بحث:` أو `ابحث:` أو `/web` لتنفيذ بحث خارجي فوري عبر **Gemini** ثم تنسيقه عبر **Cloudflare**.
+
+"
+            "📊 **حالة الحصة اليومية (`{day}`):**
+"
+            "• Cloudflare Neurons: `{cf_n}` / `{cf_lim}`
+"
+            "• Gemini اليوم: `{gem_d}` / `{gem_d_lim}` (الشهر `{m}`: `{gem_m}` / `{gem_m_lim}`)
+
+"
+            "الأوامر المتاحة: `/status` ، `/web <سؤال>`"
+        ).format(
+            day=q["day_key"],
+            cf_n=q["cf_day_neurons"],
+            cf_lim=q["cf_day_limit"],
+            gem_d=q["gem_day_calls"],
+            gem_d_lim=q["gem_day_limit"],
+            m=q["month_key"],
+            gem_m=q["gem_month_calls"],
+            gem_m_lim=q["gem_month_limit"],
+        )
+        await self.send_long_reply(update, msg)
+
+    async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
+        q = self.state.get_quota_summary()
+        msg = (
+            "📈 **تقرير الحصة والاستخدام**
+
+"
+            f"• **التاريخ (UTC):** `{q['day_key']}` | **الشهر:** `{q['month_key']}`
+"
+            f"• **Cloudflare Workers AI:** `{q['cf_day_calls']}` طلب — تقدير `{q['cf_day_neurons']}` / `{q['cf_day_limit']}` Neuron اليوم
+"
+            f"• **Gemini API اليوم:** `{q['gem_day_calls']}` / `{q['gem_day_limit']}` طلب
+"
+            f"• **Gemini API الشهري:** `{q['gem_month_calls']}` / `{q['gem_month_limit']}` طلب
+"
+            f"• **حالة المفاتيح:** Cloudflare `{'مفعّل' if self.cf.configured else 'غير مضبوط'}` | "
+            f"Gemini `{'مفعّل' if self.gemini.configured else 'غير مضبوط'}`"
+        )
+        await self.send_long_reply(update, msg)
+
+    async def cmd_web(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
+        query = " ".join(context.args).strip()
+        if not query:
+            await self.send_long_reply(update, "يرجى كتابة الاستفهام بعد الأمر، مثال:
+`/web آخر تطورات أسعار الذهب`")
+            return
+        await self._process_query(update, query, force_external=True)
+
+    async def handle_channel_post(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """يلتقط منشورات قناة الأرشيف تلقائياً إذا حُدد ARCHIVE_CHANNEL_ID."""
+        post = update.channel_post or update.edited_channel_post
+        if not post or not post.chat:
+            return
+        if ARCHIVE_CHANNEL_ID is not None and post.chat.id != ARCHIVE_CHANNEL_ID:
+            return
+        content = (post.text or post.caption or "").strip()
+        if not content:
+            return
+        src_name = post.chat.title or str(post.chat.id)
+        dt_str = post.date.strftime("%Y-%m-%d %H:%M") if post.date else ""
+        self.archive.ingest_channel_message(src_name, post.message_id, dt_str, content)
+
+    async def handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
+        msg = update.effective_message
+        if not msg or not msg.text:
+            return
+        raw_text = msg.text.strip()
+        if not raw_text:
             return
 
-        await status_msg.edit_text("🗂️ جاري ترتيب النتائج وصياغة الإجابة حسب طلبك...")
-        organized_reply = await synthesize_organized_response(request_text, archive_text, all_results[:8])
+        force_external, clean_query = parse_force_search_query(raw_text)
+        if not clean_query:
+            await self.send_long_reply(update, "اكتب سؤالك أو موضوع البحث بعد كلمة `بحث:` أو `ابحث:`.")
+            return
 
-        sources_text = "\n".join(
-            f"[{i}] {s['title']} - {s['href']}"
-            for i, s in enumerate(all_results[:8], start=1)
+        await self._process_query(update, clean_query, force_external=force_external)
+
+    async def _run_external_and_format(
+        self,
+        chat_id: int,
+        query: str,
+        archive_records: List[Dict[str, Any]],
+        suggested_format: str = "نقاط",
+    ) -> Tuple[str, bool]:
+        """ينفذ البحث الخارجي عبر Gemini ثم ينسقه عبر Cloudflare Workers AI."""
+        ext_res = await self.gemini.search_external(query)
+        if not ext_res.get("ok"):
+            err_msg = ext_res.get("error") or "تعذر إتمام البحث الخارجي."
+            fallback_txt = format_free_local_report(
+                query,
+                archive_records,
+                note=f"{err_msg} — تم عرض المتوفر من الأرشيف.",
+            )
+            return fallback_txt, False
+
+        formatted = await self.cf.format_final_answer(
+            query=query,
+            archive_records=archive_records,
+            external_research=ext_res,
+            suggested_format=suggested_format,
+            only_archive_mode=False,
         )
-        full_reply = f"{organized_reply}\n\n🔗 المصادر:\n{sources_text}"
+        if formatted:
+            return formatted, True
 
-        chat_id = update.effective_chat.id
-        RESEARCH_ARCHIVE.setdefault(chat_id, []).append(
-            {"topic": request_text, "sources": all_results[:8]}
+        # احتياط إذا لم يستجب Cloudflare للتنسيق النهائي: نعرض نتيجة Gemini والروابط والأرشيف بوضوح
+        sources = ext_res.get("sources") or []
+        src_txt = "
+".join(f"• [{s.get('title', 'مصدر')}]({s.get('url', '')})" for s in sources[:6])
+        local_part = format_free_local_report(query, archive_records)
+        combined = (
+            f"🌐 **خلاصة البحث الخارجي (Gemini):**
+{ext_res['text']}
+
+"
+            + (f"🔗 **المصادر:**
+{src_txt}
+
+" if src_txt else "")
+            + "---
+"
+            + local_part
+        )
+        return combined, True
+
+    async def _process_query(
+        self, update: Update, query: str, force_external: bool
+    ) -> None:
+        chat_id = update.effective_chat.id if update.effective_chat else 0
+        if update.effective_chat:
+            try:
+                await update.effective_chat.send_action(ChatAction.TYPING)
+            except Exception:
+                pass
+
+        history = self.state.get_recent_history(chat_id, limit=6)
+        initial_records = self.archive.search(query, limit=8)
+
+        # الخطوة 1: تحليل السياق والكفاية عبر Cloudflare Workers AI
+        plan = await self.cf.plan_and_assess_archive(
+            query=query,
+            history=history,
+            archive_records=initial_records,
+            force_external=force_external,
+        )
+        refined_query = plan.get("refined_query") or query
+        extra_kw = plan.get("extra_keywords") or []
+        suggested_format = plan.get("suggested_format") or "نقاط"
+
+        # إعادة الجلب بكلمات مفتاحية إضافية إن اقترحها التخطيط
+        records = self.archive.search(refined_query, extra_keywords=extra_kw, limit=8) or initial_records
+
+        # الخطوة 2أ: بحث خارجي إجباري
+        if force_external:
+            final_text, _ = await self._run_external_and_format(
+                chat_id=chat_id,
+                query=refined_query,
+                archive_records=records,
+                suggested_format=suggested_format,
+            )
+            self.state.add_history(chat_id, "user", f"بحث: {query}")
+            self.state.add_history(chat_id, "assistant", final_text)
+            await self.send_long_reply(update, final_text)
+            return
+
+        # الخطوة 2ب: استفهام بدون كلمة بحث -> فحص كفاية الأرشيف
+        archive_sufficient = bool(plan.get("archive_sufficient", False))
+
+        if archive_sufficient and records:
+            formatted = await self.cf.format_final_answer(
+                query=refined_query,
+                archive_records=records,
+                external_research=None,
+                suggested_format=suggested_format,
+                only_archive_mode=True,
+            )
+            final_text = formatted or format_free_local_report(refined_query, records)
+            self.state.add_history(chat_id, "user", query)
+            self.state.add_history(chat_id, "assistant", final_text)
+            await self.send_long_reply(update, final_text)
+            return
+
+        # الأرشيف غير كافٍ أو ناقص -> نعرض المتوفر من الأرشيف ونقترح البحث الخارجي عبر أزرار
+        archive_only_formatted = await self.cf.format_final_answer(
+            query=refined_query,
+            archive_records=records,
+            external_research=None,
+            suggested_format=suggested_format,
+            only_archive_mode=True,
+        )
+        available_view = archive_only_formatted or format_free_local_report(refined_query, records)
+        reason = plan.get("missing_info_reason") or "المعلومات المتوفرة في الأرشيف غير كافية للإجابة الكاملة."
+
+        token = f"{chat_id}_{int(time.time())}_{abs(hash(refined_query)) % 100000}"
+        self.state.save_pending_search(token, chat_id, refined_query, records)
+
+        keyboard = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("✅ نعم، ابحث خارجياً", callback_data=f"ext_yes:{token}"),
+                    InlineKeyboardButton("❌ لا، اكتفِ بالمتوفر", callback_data=f"ext_no:{token}"),
+                ]
+            ]
         )
 
-        await status_msg.delete()
+        prompt_msg = (
+            f"{available_view}
 
-        max_len = 4000
-        for i in range(0, len(full_reply), max_len):
-            await update.message.reply_text(full_reply[i : i + max_len], disable_web_page_preview=True)
+"
+            f"💡 **تقدير المساعد:** {reason}
+"
+            "هل تريد تنفيذ بحث خارجي عبر **Gemini** ثم تنسيقه عبر **Cloudflare**؟"
+        )
+        self.state.add_history(chat_id, "user", query)
+        self.state.add_history(chat_id, "assistant", available_view)
+        await self.send_long_reply(update, prompt_msg, reply_markup=keyboard)
 
-    except Exception as exc:
-        logger.exception("Error while processing organized research request: %s", exc)
-        await status_msg.edit_text(f"⚠️ حدث خطأ أثناء المعالجة: {exc}")
+    async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._is_authorized(update):
+            return
+        cq = update.callback_query
+        if not cq or not cq.data:
+            return
+        await cq.answer()
+
+        chat_id = cq.message.chat.id if (cq.message and cq.message.chat) else 0
+        data = cq.data.strip()
+
+        if data.startswith("ext_no:"):
+            token = data.split(":", 1)[1]
+            self.state.discard_pending_search(token, chat_id)
+            try:
+                await cq.edit_message_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+            await cq.message.reply_text("تم الاكتفاء بما هو متوفر في الأرشيف دون بحث خارجي.")
+            return
+
+        if data.startswith("ext_yes:"):
+            token = data.split(":", 1)[1]
+            pending = self.state.pop_pending_search(token, chat_id)
+            try:
+                await cq.edit_message_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+
+            if not pending:
+                await cq.message.reply_text(
+                    "انتهت صلاحية هذا الطلب أو تم تنفيذه مسبقاً. أرسل سؤالك مجدداً أو ابدأه بكلمة `بحث:`."
+                )
+                return
+
+            try:
+                await cq.message.chat.send_action(ChatAction.TYPING)
+            except Exception:
+                pass
+
+            final_text, _ = await self._run_external_and_format(
+                chat_id=chat_id,
+                query=pending["query"],
+                archive_records=pending["archive_records"],
+                suggested_format="نقاط",
+            )
+            self.state.add_history(chat_id, "assistant", final_text)
+            for part in split_telegram_message(final_text):
+                try:
+                    await cq.message.reply_text(
+                        part, parse_mode=ParseMode.MARKDOWN, disable_web_page_preview=True
+                    )
+                except Exception:
+                    await cq.message.reply_text(part, disable_web_page_preview=True)
+
+
+# ==============================================================================
+# تشغيل البوت (Long Polling أو Webhook حسب توفر WEBHOOK_URL)
+# ==============================================================================
+def build_application() -> Application:
+    if not TELEGRAM_BOT_TOKEN:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN غير مضبوط في متغيرات البيئة.")
+
+    state = StateManager(STATE_DB_PATH)
+    archive = ArchiveReader(ARCHIVE_DB_PATH, ARCHIVE_TXT_PATH)
+    cf_client = CloudflareAIClient(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        api_token=CLOUDFLARE_AI_TOKEN,
+        model=CLOUDFLARE_AI_MODEL,
+        state=state,
+    )
+    gemini_client = GeminiResearchClient(
+        api_key=GEMINI_API_KEY,
+        model=GEMINI_MODEL,
+        state=state,
+    )
+    handlers = BotHandlers(state, archive, cf_client, gemini_client)
+
+    app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    app.add_handler(CommandHandler("start", handlers.cmd_start))
+    app.add_handler(CommandHandler("status", handlers.cmd_status))
+    app.add_handler(CommandHandler("web", handlers.cmd_web))
+    app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST | filters.UpdateType.EDITED_CHANNEL_POST, handlers.handle_channel_post))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.handle_message))
+    app.add_handler(CallbackQueryHandler(handlers.handle_callback))
+    return app
 
 
 def main() -> None:
-    if not TELEGRAM_BOT_TOKEN:
-        raise RuntimeError("المتغير البيئي TELEGRAM_BOT_TOKEN غير مضبوط.")
+    app = build_application()
+    webhook_url = os.getenv("WEBHOOK_URL", "").strip()
+    port = int(os.getenv("PORT", "10000"))
 
-    start_health_server()
-
-    app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start_command))
-    app.add_handler(CommandHandler("secretary", secretary_command))
-    app.add_handler(CommandHandler("archive", archive_command))
-    app.add_handler(MessageHandler(filters.ChatType.CHANNEL, handle_channel_archive_update))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_research_message))
-
-    logger.info("Bot is running...")
-    app.run_polling(drop_pending_updates=True)
+    if webhook_url:
+        logger.info("Starting bot in webhook mode on port %s", port)
+        app.run_webhook(
+            listen="0.0.0.0",
+            port=port,
+            url_path=TELEGRAM_BOT_TOKEN,
+            webhook_url=f"{webhook_url.rstrip('/')}/{TELEGRAM_BOT_TOKEN}",
+            drop_pending_updates=True,
+        )
+    else:
+        logger.info("Starting bot in polling mode")
+        app.run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
