@@ -11,6 +11,8 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -84,6 +86,70 @@ def is_authorized(update: Update) -> bool:
     return chat is not None and chat.id == ALLOWED_CHAT_ID
 
 
+def extract_text_from_sqlite_bytes(raw_bytes: bytes, max_chars: int = 12000) -> str:
+    """يستخرج الجداول والصفوف من قاعدة بيانات SQLite بصيغة نصية مقروءة."""
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+            tmp.write(raw_bytes)
+            tmp_path = tmp.name
+
+        conn = sqlite3.connect(tmp_path)
+        cursor = conn.cursor()
+        tables = [
+            row[0]
+            for row in cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
+            ).fetchall()
+        ]
+
+        sections: list[str] = []
+        total_len = 0
+
+        for table in tables:
+            safe_table = table.replace('"', '""')
+            cols = [col[1] for col in cursor.execute(f'PRAGMA table_info("{safe_table}");').fetchall()]
+            rows = cursor.execute(f'SELECT * FROM "{safe_table}" LIMIT 200;').fetchall()
+
+            table_lines = [f"=== جدول: {table} ==="]
+            if cols:
+                table_lines.append("الأعمدة: " + " | ".join(str(c) for c in cols))
+            for r in rows:
+                formatted_row = " | ".join(
+                    "" if val is None else str(val).replace("\n", " ").strip()
+                    for val in r
+                )
+                table_lines.append(f"- {formatted_row}")
+
+            block = "\n".join(table_lines)
+            if total_len + len(block) > max_chars:
+                remaining = max(0, max_chars - total_len)
+                if remaining > 50:
+                    sections.append(block[:remaining] + "\n...[تم الاقتطاع لضبط الحجم]")
+                break
+
+            sections.append(block)
+            total_len += len(block) + 2
+
+        conn.close()
+        return "\n\n".join(sections).strip()
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def parse_archive_bytes(file_name: str, raw_bytes: bytes) -> str:
+    is_sqlite = raw_bytes.startswith(b"SQLite format 3") or file_name.lower().endswith(
+        (".db", ".sqlite", ".sqlite3")
+    )
+    if is_sqlite:
+        return extract_text_from_sqlite_bytes(raw_bytes, max_chars=12000)
+    return raw_bytes.decode("utf-8", errors="replace").strip()[:12000]
+
+
 async def call_mistral(prompt: str) -> str:
     if not MISTRAL_API_KEY:
         raise RuntimeError("المتغير البيئي MISTRAL_API_KEY غير مضبوط.")
@@ -118,14 +184,14 @@ async def handle_channel_archive_update(update: Update, context: ContextTypes.DE
 
     if msg.document:
         doc = msg.document
-        file_name = doc.file_name or "secretary_archive.txt"
+        file_name = doc.file_name or "secretary_archive.db"
         try:
             tg_file = await context.bot.get_file(doc.file_id)
-            raw_bytes = await tg_file.download_as_bytearray()
-            text = bytes(raw_bytes).decode("utf-8", errors="replace").strip()
+            raw_bytes = bytes(await tg_file.download_as_bytearray())
+            text = await asyncio.to_thread(parse_archive_bytes, file_name, raw_bytes)
             if text:
                 SECRETARY_ARCHIVE_DATA["name"] = file_name
-                SECRETARY_ARCHIVE_DATA["content"] = text[:12000]
+                SECRETARY_ARCHIVE_DATA["content"] = text
                 logger.info("تم تحديث ملف أرشيف السكرتير من القناة: %s", file_name)
         except Exception as exc:
             logger.exception("تعذر قراءة ملف الأرشيف من القناة: %s", exc)
