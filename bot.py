@@ -5,6 +5,8 @@ import time
 import uuid
 import sqlite3
 import logging
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
@@ -851,7 +853,35 @@ def build_application() -> Application:
     ))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, h.handle_message))
     app.add_handler(CallbackQueryHandler(h.handle_callback))
+    app.add_error_handler(on_error)
     return app
+
+
+class _Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    do_HEAD = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+def start_health_server(port: int) -> None:
+    """منفذ صحة بسيط: يجعل Render يعتبر النشر ناجحاً فيوقف النسخة القديمة (يحل Conflict) ويقبل ping من UptimeRobot."""
+    try:
+        srv = HTTPServer(("0.0.0.0", port), _Health)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        logger.info("health server on port %s", port)
+    except Exception as exc:
+        logger.warning("health server failed: %s", exc)
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    logger.warning("handler error: %s", context.error)
 
 
 def main() -> None:
@@ -868,6 +898,7 @@ def main() -> None:
             webhook_url=f"{webhook_url.rstrip('/')}/{TELEGRAM_BOT_TOKEN}", drop_pending_updates=True,
         )
     else:
+        start_health_server(port)
         app.run_polling(drop_pending_updates=True)
 
 
