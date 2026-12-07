@@ -11,14 +11,15 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 import tempfile
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import httpx
-from ddgs import DDGS
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
 
@@ -201,18 +202,70 @@ async def handle_channel_archive_update(update: Update, context: ContextTypes.DE
         logger.info("تم تحديث نص أرشيف السكرتير من القناة.")
 
 
-def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
+def _fallback_html_search(query: str, max_results: int = 6) -> list[dict[str, str]]:
+    """بحث احتياطي خفيف عبر DuckDuckGo HTML بدون الاعتماد على lxml.etree."""
     results: list[dict[str, str]] = []
-    with DDGS() as ddgs:
-        for item in ddgs.text(query, max_results=max_results):
-            results.append(
-                {
-                    "title": item.get("title", ""),
-                    "href": item.get("href", ""),
-                    "body": item.get("body", ""),
-                }
-            )
+    url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(query)}"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True, headers=headers) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+            html = resp.text
+
+        links = re.findall(
+            r'<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        snippets = re.findall(
+            r'<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</div>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+
+        for idx, (href, raw_title) in enumerate(links[:max_results]):
+            clean_href = urllib.parse.unquote(href)
+            if "uddg=" in clean_href:
+                parsed_qs = urllib.parse.parse_qs(urllib.parse.urlparse(clean_href).query)
+                if "uddg" in parsed_qs:
+                    clean_href = parsed_qs["uddg"][0]
+
+            title = re.sub(r"<[^>]+>", "", raw_title).strip()
+            snip_raw = ""
+            if idx < len(snippets):
+                snip_raw = snippets[idx][0] or snippets[idx][1] or ""
+            body = re.sub(r"<[^>]+>", "", snip_raw).strip()
+
+            if clean_href and title:
+                results.append({"title": title, "href": clean_href, "body": body})
+    except Exception as exc:
+        logger.warning("Fallback search failed for '%s': %s", query, exc)
     return results
+
+
+def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
+    try:
+        from ddgs import DDGS
+
+        results: list[dict[str, str]] = []
+        with DDGS() as ddgs:
+            for item in ddgs.text(query, max_results=max_results):
+                results.append(
+                    {
+                        "title": item.get("title", ""),
+                        "href": item.get("href", ""),
+                        "body": item.get("body", ""),
+                    }
+                )
+        if results:
+            return results
+    except ImportError as exc:
+        logger.warning("DDGS import/lxml issue (%s); using HTTP fallback search.", exc)
+    except Exception as exc:
+        logger.warning("DDGS search error (%s); using HTTP fallback search.", exc)
+
+    return _fallback_html_search(query, max_results=max_results)
 
 
 async def generate_search_queries(request_text: str, archive_text: str) -> list[str]:
@@ -373,30 +426,4 @@ async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_
         await status_msg.delete()
 
         max_len = 4000
-        for i in range(0, len(full_reply), max_len):
-            await update.message.reply_text(full_reply[i : i + max_len], disable_web_page_preview=True)
-
-    except Exception as exc:
-        logger.exception("Error while processing organized research request: %s", exc)
-        await status_msg.edit_text(f"⚠️ حدث خطأ أثناء المعالجة: {exc}")
-
-
-def main() -> None:
-    if not TELEGRAM_BOT_TOKEN:
-        raise RuntimeError("المتغير البيئي TELEGRAM_BOT_TOKEN غير مضبوط.")
-
-    start_health_server()
-
-    app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start_command))
-    app.add_handler(CommandHandler("secretary", secretary_command))
-    app.add_handler(CommandHandler("archive", archive_command))
-    app.add_handler(MessageHandler(filters.ChatType.CHANNEL, handle_channel_archive_update))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_research_message))
-
-    logger.info("Bot is running...")
-    app.run_polling(drop_pending_updates=True)
-
-
-if __name__ == "__main__":
-    main()
+        for i in range(0, len
