@@ -4,7 +4,6 @@ import json
 import time
 import sqlite3
 import logging
-import asyncio
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -80,7 +79,7 @@ PENDING_TTL_SECONDS = 900  # 15 دقيقة لصلاحية زر الموافقة 
 
 
 # ==============================================================================
-# قاعدة بيانات الحالة وعداد الحصة وسجل المحادثة والأرشيف
+# قاعدة بيانات الحالة وعداد الحصة وسجل المحادثة والطلبات المعلقة
 # ==============================================================================
 class StateManager:
     """يدير عداد الحصص، سجل المحادثة القصير، والطلبات المعلقة للأزرار التفاعلية."""
@@ -338,8 +337,8 @@ class ArchiveReader:
         "تلك", "التي", "الذي", "الذين", "ما", "ماذا", "كيف", "لماذا", "متى",
         "هل", "كان", "كانت", "يكون", "أو", "او", "و", "ثم", "قد", "لقد",
         "كل", "بعض", "غير", "بين", "عند", "حتى", "إذا", "اذا", "لو", "لم",
-        "لن", "لا", "نعم", "انا", "أنا", "أنت", "هو", "هي", "هم", "عن",
-        "شيء", "معلومات", "تفاصيل", "عن", "لي", "لك", "به", "بها",
+        "لن", "لا", "نعم", "انا", "أنا", "أنت", "هو", "هي", "هم",
+        "شيء", "معلومات", "تفاصيل", "لي", "لك", "به", "بها",
     }
 
     def __init__(self, db_path: str, txt_path: str):
@@ -384,7 +383,7 @@ class ArchiveReader:
 
     @classmethod
     def extract_keywords(cls, query: str) -> List[str]:
-        cleaned = re.sub(r"[^\w؀-ۿ\s]+", " ", query.lower())
+        cleaned = re.sub(r"[^\w\u0600-\u06FF\s]+", " ", query.lower())
         parts = [p.strip() for p in cleaned.split() if len(p.strip()) >= 2]
         keywords = [p for p in parts if p not in cls.ARABIC_STOPWORDS]
         return keywords[:8] if keywords else parts[:5]
@@ -541,8 +540,7 @@ class CloudflareAIClient:
         if not self.configured:
             return None
 
-        est_in = self._estimate_neurons(system_prompt + "
-" + user_prompt, "")
+        est_in = self._estimate_neurons(system_prompt + "\n" + user_prompt, "")
         if not self.state.can_use_cloudflare(est_in):
             logger.info("Cloudflare daily neuron quota reached.")
             return None
@@ -588,8 +586,7 @@ class CloudflareAIClient:
             if not reply_text:
                 return None
 
-            used_neurons = self._estimate_neurons(system_prompt + "
-" + user_prompt, reply_text)
+            used_neurons = self._estimate_neurons(system_prompt + "\n" + user_prompt, reply_text)
             self.state.record_cloudflare_usage(used_neurons)
             return reply_text
         except Exception as exc:
@@ -604,14 +601,12 @@ class CloudflareAIClient:
         force_external: bool,
     ) -> Dict[str, Any]:
         """يحلل الاستفهام والسياق والسجلات المستخرجة من الأرشيف ويحدد الحاجة لبحث خارجي."""
-        history_txt = "
-".join(
+        history_txt = "\n".join(
             f"- {h['role']}: {h['content'][:220]}" for h in history[-4:]
         ) or "لا يوجد سياق سابق."
 
         if archive_records:
-            arch_txt = "
-".join(
+            arch_txt = "\n".join(
                 f"[{i+1}] (مصدر: {r.get('source', 'أرشيف')} | تاريخ: {r.get('date', '-')}) {r.get('text', '')[:380]}"
                 for i, r in enumerate(archive_records[:6])
             )
@@ -620,44 +615,24 @@ class CloudflareAIClient:
 
         sys_prompt = (
             "أنت مساعد ذكي مفكر ومنسق بيانات عربي. مهمتك تحليل طلب المستخدم وسياق المحادثة "
-            "والسجلات المستخرجة من أرشيف قنوات تيليجرام، ثم إرجاع JSON صالح فقط بدون أي نص خارج JSON.
-"
-            "الصيغة المطلوبة:
-"
-            "{
-"
-            '  "refined_query": "صياغة واضحة ومباشرة للسؤال أو البحث",
-'
-            '  "extra_keywords": ["كلمة1", "كلمة2"],
-'
-            '  "archive_sufficient": true أو false,
-'
-            '  "missing_info_reason": "سبب النقص أو الحاجة للبحث الخارجي إن وجد",
-'
-            '  "suggested_format": "نقاط أو جدول أو بيانات أو ملخص"
-'
-            "}
-"
-            "قواعد:
-"
-            "- لا تختلق معلومات غير موجودة في السجلات.
-"
+            "والسجلات المستخرجة من أرشيف قنوات تيليجرام، ثم إرجاع JSON صالح فقط بدون أي نص خارج JSON.\n"
+            "الصيغة المطلوبة:\n"
+            "{\n"
+            '  "refined_query": "صياغة واضحة ومباشرة للسؤال أو البحث",\n'
+            '  "extra_keywords": ["كلمة1", "كلمة2"],\n'
+            '  "archive_sufficient": true,\n'
+            '  "missing_info_reason": "سبب النقص أو الحاجة للبحث الخارجي إن وجد",\n'
+            '  "suggested_format": "نقاط أو جدول أو بيانات أو ملخص"\n'
+            "}\n"
+            "قواعد:\n"
+            "- لا تختلق معلومات غير موجودة في السجلات.\n"
             "- إذا كانت السجلات فارغة أو غير كافية للإجابة الدقيقة عن الطلب، اجعل archive_sufficient = false."
         )
         usr_prompt = (
-            f"سياق المحادثة الأخير:
-{history_txt}
-
-"
-            f"طلب المستخدم الحالي:
-{query}
-
-"
-            f"بحث خارجي إجباري: {'نعم' if force_external else 'لا'}
-
-"
-            f"السجلات المستخرجة من الأرشيف:
-{arch_txt}"
+            f"سياق المحادثة الأخير:\n{history_txt}\n\n"
+            f"طلب المستخدم الحالي:\n{query}\n\n"
+            f"بحث خارجي إجباري: {'نعم' if force_external else 'لا'}\n\n"
+            f"السجلات المستخرجة من الأرشيف:\n{arch_txt}"
         )
 
         raw = await self.call_chat(sys_prompt, usr_prompt, temperature=0.15, max_tokens=500)
@@ -706,8 +681,7 @@ class CloudflareAIClient:
     ) -> Optional[str]:
         """ينظم الإجابة النهائية (نقاط / جدول / بيانات) مع فصل واضح بين الأرشيف والبحث الخارجي."""
         if archive_records:
-            arch_block = "
-".join(
+            arch_block = "\n".join(
                 f"- [{r.get('source', 'أرشيف')}] ({r.get('date', '')}): {r.get('text', '')[:500]}"
                 for r in archive_records[:8]
             )
@@ -717,51 +691,31 @@ class CloudflareAIClient:
         ext_block = "لم يُنفّذ بحث خارجي."
         if external_research and external_research.get("text"):
             sources = external_research.get("sources") or []
-            src_lines = "
-".join(
+            src_lines = "\n".join(
                 f"  * {s.get('title', 'مصدر')}: {s.get('url', '')}" for s in sources[:6]
             )
             ext_block = (
-                f"نتائج البحث الخارجي (Gemini):
-{external_research['text'][:2400]}
-"
-                f"المصادر والروابط:
-{src_lines if src_lines else 'غير مرفقة'}"
+                f"نتائج البحث الخارجي (Gemini):\n{external_research['text'][:2400]}\n"
+                f"المصادر والروابط:\n{src_lines if src_lines else 'غير مرفقة'}"
             )
 
         sys_prompt = (
-            "أنت منسق إجابات احترافي ودقيق باللغة العربية.
-"
+            "أنت منسق إجابات احترافي ودقيق باللغة العربية.\n"
             "مهمتك ترتيب المعلومات المتاحة للإجابة عن طلب المستخدم بأسلوب واضح ومنظم "
             "(نقاط مرتبة، أو جدول Markdown عند المقارنة/البيانات المتعددة، أو بيانات منظمة) "
-            "بحسب طبيعة الاستفهام والشكل المقترح.
-"
-            "قواعد صارمة لمنع التحريف:
-"
-            "1. اعتمد حصراً على السجلات والمعلومات المقدمة لك، ولا تختلق أرقاماً أو أسماء أو وقائع غير موجودة.
-"
-            "2. فرّق بوضوح بين (ما ورد في أرشيف السكرتير) و(ما ورد من البحث الخارجي).
-"
-            "3. إذا كان only_archive_mode = true، اعتمد على الأرشيف فقط واذكر بوضوح ما لم يتوفر فيه دون اختلاق.
-"
+            "بحسب طبيعة الاستفهام والشكل المقترح.\n"
+            "قواعد صارمة لمنع التحريف:\n"
+            "1. اعتمد حصراً على السجلات والمعلومات المقدمة لك، ولا تختلق أرقاماً أو أسماء أو وقائع غير موجودة.\n"
+            "2. فرّق بوضوح بين (ما ورد في أرشيف السكرتير) و(ما ورد من البحث الخارجي).\n"
+            "3. إذا كان only_archive_mode = true، اعتمد على الأرشيف فقط واذكر بوضوح ما لم يتوفر فيه دون اختلاق.\n"
             "4. حافظ على الروابط الفعلية إن وُجدت في نتائج البحث الخارجي."
         )
         usr_prompt = (
-            f"الاستفهام:
-{query}
-
-"
-            f"الشكل المناسب المقترح: {suggested_format}
-"
-            f"الاعتماد على الأرشيف فقط: {'نعم' if only_archive_mode else 'لا'}
-
-"
-            f"بيانات الأرشيف:
-{arch_block}
-
-"
-            f"بيانات البحث الخارجي:
-{ext_block}"
+            f"الاستفهام:\n{query}\n\n"
+            f"الشكل المناسب المقترح: {suggested_format}\n"
+            f"الاعتماد على الأرشيف فقط: {'نعم' if only_archive_mode else 'لا'}\n\n"
+            f"بيانات الأرشيف:\n{arch_block}\n\n"
+            f"بيانات البحث الخارجي:\n{ext_block}"
         )
 
         return await self.call_chat(sys_prompt, usr_prompt, temperature=0.2, max_tokens=1400)
@@ -802,12 +756,10 @@ class GeminiResearchClient:
         )
         prompt_text = (
             "ابحث بدقة وأجب عن الاستفهام التالي مع ذكر الحقائق والروابط والمصادر الواضحة "
-            "وتجنب التخمين غير المدعوم:
-"
+            "وتجنب التخمين غير المدعوم:\n"
             f"{query}"
         )
 
-        # المحاولة الأولى مع تفعيل Google Search Grounding
         payload_with_grounding = {
             "contents": [{"parts": [{"text": prompt_text}]}],
             "tools": [{"google_search": {}}],
@@ -817,7 +769,6 @@ class GeminiResearchClient:
         try:
             async with httpx.AsyncClient(timeout=40.0) as client:
                 resp = await client.post(url, json=payload_with_grounding)
-                # إذا رفضت الطبقة المجانية أداة google_search، نجرب بدونها كمسار احتياطي داخل Gemini
                 if resp.status_code in (400, 403) and "google_search" in resp.text.lower():
                     payload_plain = {
                         "contents": [{"parts": [{"text": prompt_text}]}],
@@ -847,8 +798,9 @@ class GeminiResearchClient:
 
             cand = candidates[0]
             parts = (cand.get("content") or {}).get("parts") or []
-            text_out = "
-".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
+            text_out = "\n".join(
+                p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")
+            ).strip()
 
             sources: List[Dict[str, str]] = []
             grounding_meta = cand.get("groundingMetadata") or {}
@@ -881,15 +833,12 @@ class GeminiResearchClient:
 def format_free_local_report(query: str, archive_records: List[Dict[str, Any]], note: str = "") -> str:
     lines: List[str] = []
     if note:
-        lines.append(f"⚠️ _{note}_
-")
-    lines.append(f"📁 **النتائج المتوفرة من أرشيف السكرتير لطلب:** `{query}`
-")
+        lines.append(f"⚠️ _{note}_\n")
+    lines.append(f"📁 **النتائج المتوفرة من أرشيف السكرتير لطلب:** `{query}`\n")
 
     if not archive_records:
         lines.append("لم يتم العثور على سجلات مطابقة في الأرشيف المحلي.")
-        return "
-".join(lines)
+        return "\n".join(lines)
 
     for idx, rec in enumerate(archive_records[:6], start=1):
         src = rec.get("source", "أرشيف")
@@ -898,12 +847,9 @@ def format_free_local_report(query: str, archive_records: List[Dict[str, Any]], 
         txt = (rec.get("text") or "").strip()
         if len(txt) > 420:
             txt = txt[:420].rstrip() + "..."
-        lines.append(f"**{idx}.**{meta}
-{txt}
-")
+        lines.append(f"**{idx}.**{meta}\n{txt}\n")
 
-    return "
-".join(lines).strip()
+    return "\n".join(lines).strip()
 
 
 def split_telegram_message(text: str, limit: int = 3900) -> List[str]:
@@ -915,12 +861,8 @@ def split_telegram_message(text: str, limit: int = 3900) -> List[str]:
 
     chunks: List[str] = []
     current = ""
-    for para in clean.split("
-
-"):
-        candidate = (current + "
-
-" + para) if current else para
+    for para in clean.split("\n\n"):
+        candidate = (current + "\n\n" + para) if current else para
         if len(candidate) <= limit:
             current = candidate
         else:
@@ -945,8 +887,7 @@ def parse_force_search_query(raw_text: str) -> Tuple[bool, str]:
         if low == p_low.strip():
             return True, ""
         if low.startswith(p_low):
-            cleaned = text[len(prefix) :].lstrip(":：- 	
-")
+            cleaned = text[len(prefix) :].lstrip(":：- \t\n")
             return True, cleaned.strip()
     return False, text
 
@@ -991,7 +932,6 @@ class BotHandlers:
                     disable_web_page_preview=True,
                 )
             except Exception:
-                # في حال وجود رمز Markdown غير متوازن، نرسل كنص عادي لضمان وصول الرد
                 await target_msg.reply_text(
                     part,
                     reply_markup=markup,
@@ -1003,21 +943,12 @@ class BotHandlers:
             return
         q = self.state.get_quota_summary()
         msg = (
-            "🤖 **أهلاً بك في مساعد أرشيف السكرتير الذكي**
-
-"
-            "• **الاستفهام العادي:** يقرأ السياق ويستخرج من أرشيف القنوات المجمّعة عبر **Cloudflare Workers AI** وينسق الإجابة (نقاط / جدول / بيانات). إذا وجد نقصاً يعرض المتوفر ويخيرك بين البحث الخارجي أو الاكتفاء بالأرشيف.
-"
-            "• **البحث الإجباري:** ابدأ رسالتك بكلمة `بحث:` أو `ابحث:` أو `/web` لتنفيذ بحث خارجي فوري عبر **Gemini** ثم تنسيقه عبر **Cloudflare**.
-
-"
-            "📊 **حالة الحصة اليومية (`{day}`):**
-"
-            "• Cloudflare Neurons: `{cf_n}` / `{cf_lim}`
-"
-            "• Gemini اليوم: `{gem_d}` / `{gem_d_lim}` (الشهر `{m}`: `{gem_m}` / `{gem_m_lim}`)
-
-"
+            "🤖 **أهلاً بك في مساعد أرشيف السكرتير الذكي**\n\n"
+            "• **الاستفهام العادي:** يقرأ السياق ويستخرج من أرشيف القنوات المجمّعة عبر **Cloudflare Workers AI** وينسق الإجابة (نقاط / جدول / بيانات). إذا وجد نقصاً يعرض المتوفر ويخيرك بين البحث الخارجي أو الاكتفاء بالأرشيف.\n"
+            "• **البحث الإجباري:** ابدأ رسالتك بكلمة `بحث:` أو `ابحث:` أو `/web` لتنفيذ بحث خارجي فوري عبر **Gemini** ثم تنسيقه عبر **Cloudflare**.\n\n"
+            "📊 **حالة الحصة اليومية (`{day}`):**\n"
+            "• Cloudflare Neurons: `{cf_n}` / `{cf_lim}`\n"
+            "• Gemini اليوم: `{gem_d}` / `{gem_d_lim}` (الشهر `{m}`: `{gem_m}` / `{gem_m_lim}`)\n\n"
             "الأوامر المتاحة: `/status` ، `/web <سؤال>`"
         ).format(
             day=q["day_key"],
@@ -1036,17 +967,11 @@ class BotHandlers:
             return
         q = self.state.get_quota_summary()
         msg = (
-            "📈 **تقرير الحصة والاستخدام**
-
-"
-            f"• **التاريخ (UTC):** `{q['day_key']}` | **الشهر:** `{q['month_key']}`
-"
-            f"• **Cloudflare Workers AI:** `{q['cf_day_calls']}` طلب — تقدير `{q['cf_day_neurons']}` / `{q['cf_day_limit']}` Neuron اليوم
-"
-            f"• **Gemini API اليوم:** `{q['gem_day_calls']}` / `{q['gem_day_limit']}` طلب
-"
-            f"• **Gemini API الشهري:** `{q['gem_month_calls']}` / `{q['gem_month_limit']}` طلب
-"
+            "📈 **تقرير الحصة والاستخدام**\n\n"
+            f"• **التاريخ (UTC):** `{q['day_key']}` | **الشهر:** `{q['month_key']}`\n"
+            f"• **Cloudflare Workers AI:** `{q['cf_day_calls']}` طلب — تقدير `{q['cf_day_neurons']}` / `{q['cf_day_limit']}` Neuron اليوم\n"
+            f"• **Gemini API اليوم:** `{q['gem_day_calls']}` / `{q['gem_day_limit']}` طلب\n"
+            f"• **Gemini API الشهري:** `{q['gem_month_calls']}` / `{q['gem_month_limit']}` طلب\n"
             f"• **حالة المفاتيح:** Cloudflare `{'مفعّل' if self.cf.configured else 'غير مضبوط'}` | "
             f"Gemini `{'مفعّل' if self.gemini.configured else 'غير مضبوط'}`"
         )
@@ -1057,8 +982,7 @@ class BotHandlers:
             return
         query = " ".join(context.args).strip()
         if not query:
-            await self.send_long_reply(update, "يرجى كتابة الاستفهام بعد الأمر، مثال:
-`/web آخر تطورات أسعار الذهب`")
+            await self.send_long_reply(update, "يرجى كتابة الاستفهام بعد الأمر، مثال:\n`/web آخر تطورات أسعار الذهب`")
             return
         await self._process_query(update, query, force_external=True)
 
@@ -1121,22 +1045,13 @@ class BotHandlers:
         if formatted:
             return formatted, True
 
-        # احتياط إذا لم يستجب Cloudflare للتنسيق النهائي: نعرض نتيجة Gemini والروابط والأرشيف بوضوح
         sources = ext_res.get("sources") or []
-        src_txt = "
-".join(f"• [{s.get('title', 'مصدر')}]({s.get('url', '')})" for s in sources[:6])
+        src_txt = "\n".join(f"• [{s.get('title', 'مصدر')}]({s.get('url', '')})" for s in sources[:6])
         local_part = format_free_local_report(query, archive_records)
         combined = (
-            f"🌐 **خلاصة البحث الخارجي (Gemini):**
-{ext_res['text']}
-
-"
-            + (f"🔗 **المصادر:**
-{src_txt}
-
-" if src_txt else "")
-            + "---
-"
+            f"🌐 **خلاصة البحث الخارجي (Gemini):**\n{ext_res['text']}\n\n"
+            + (f"🔗 **المصادر:**\n{src_txt}\n\n" if src_txt else "")
+            + "---\n"
             + local_part
         )
         return combined, True
@@ -1154,7 +1069,6 @@ class BotHandlers:
         history = self.state.get_recent_history(chat_id, limit=6)
         initial_records = self.archive.search(query, limit=8)
 
-        # الخطوة 1: تحليل السياق والكفاية عبر Cloudflare Workers AI
         plan = await self.cf.plan_and_assess_archive(
             query=query,
             history=history,
@@ -1165,10 +1079,8 @@ class BotHandlers:
         extra_kw = plan.get("extra_keywords") or []
         suggested_format = plan.get("suggested_format") or "نقاط"
 
-        # إعادة الجلب بكلمات مفتاحية إضافية إن اقترحها التخطيط
         records = self.archive.search(refined_query, extra_keywords=extra_kw, limit=8) or initial_records
 
-        # الخطوة 2أ: بحث خارجي إجباري
         if force_external:
             final_text, _ = await self._run_external_and_format(
                 chat_id=chat_id,
@@ -1181,7 +1093,6 @@ class BotHandlers:
             await self.send_long_reply(update, final_text)
             return
 
-        # الخطوة 2ب: استفهام بدون كلمة بحث -> فحص كفاية الأرشيف
         archive_sufficient = bool(plan.get("archive_sufficient", False))
 
         if archive_sufficient and records:
@@ -1198,7 +1109,6 @@ class BotHandlers:
             await self.send_long_reply(update, final_text)
             return
 
-        # الأرشيف غير كافٍ أو ناقص -> نعرض المتوفر من الأرشيف ونقترح البحث الخارجي عبر أزرار
         archive_only_formatted = await self.cf.format_final_answer(
             query=refined_query,
             archive_records=records,
@@ -1222,11 +1132,8 @@ class BotHandlers:
         )
 
         prompt_msg = (
-            f"{available_view}
-
-"
-            f"💡 **تقدير المساعد:** {reason}
-"
+            f"{available_view}\n\n"
+            f"💡 **تقدير المساعد:** {reason}\n"
             "هل تريد تنفيذ بحث خارجي عبر **Gemini** ثم تنسيقه عبر **Cloudflare**؟"
         )
         self.state.add_history(chat_id, "user", query)
@@ -1315,7 +1222,12 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("start", handlers.cmd_start))
     app.add_handler(CommandHandler("status", handlers.cmd_status))
     app.add_handler(CommandHandler("web", handlers.cmd_web))
-    app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST | filters.UpdateType.EDITED_CHANNEL_POST, handlers.handle_channel_post))
+    app.add_handler(
+        MessageHandler(
+            filters.UpdateType.CHANNEL_POST | filters.UpdateType.EDITED_CHANNEL_POST,
+            handlers.handle_channel_post,
+        )
+    )
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.handle_message))
     app.add_handler(CallbackQueryHandler(handlers.handle_callback))
     return app
