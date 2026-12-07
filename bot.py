@@ -8,6 +8,7 @@ if _venv_site.exists():
         site.addsitedir(str(_p))
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -202,15 +203,94 @@ async def handle_channel_archive_update(update: Update, context: ContextTypes.DE
         logger.info("تم تحديث نص أرشيف السكرتير من القناة.")
 
 
-def _fallback_html_search(query: str, max_results: int = 6) -> list[dict[str, str]]:
-    """بحث احتياطي خفيف عبر DuckDuckGo HTML بدون الاعتماد على lxml.etree."""
-    results: list[dict[str, str]] = []
-    url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(query)}"
-    headers = {"User-Agent": "Mozilla/5.0"}
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+}
+
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
+BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
+
+
+def _strip_tags(text: str) -> str:
+    text = re.sub(r"<[^>]+>", "", text or "")
+    return (
+        text.replace("&amp;", "&")
+        .replace("&quot;", '"')
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .strip()
+    )
+
+
+def _clean_ddg_href(href: str) -> str:
+    href = href.replace("&amp;", "&")
+    if href.startswith("//"):
+        href = "https:" + href
+    if "uddg=" in href:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+        if "uddg" in qs:
+            return qs["uddg"][0]
+    return href
+
+
+def _search_tavily(query: str, max_results: int) -> list[dict[str, str]]:
+    if not TAVILY_API_KEY:
+        return []
     try:
-        with httpx.Client(timeout=20.0, follow_redirects=True, headers=headers) as client:
-            resp = client.get(url)
+        with httpx.Client(timeout=25.0) as client:
+            resp = client.post(
+                "https://api.tavily.com/search",
+                json={"api_key": TAVILY_API_KEY, "query": query, "max_results": max_results},
+            )
             resp.raise_for_status()
+            data = resp.json()
+        return [
+            {"title": r.get("title", ""), "href": r.get("url", ""), "body": r.get("content", "")[:500]}
+            for r in data.get("results", [])
+            if r.get("url")
+        ]
+    except Exception as exc:
+        logger.warning("Tavily search failed: %s", exc)
+        return []
+
+
+def _search_brave(query: str, max_results: int) -> list[dict[str, str]]:
+    if not BRAVE_API_KEY:
+        return []
+    try:
+        with httpx.Client(timeout=25.0) as client:
+            resp = client.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params={"q": query, "count": max_results},
+                headers={"X-Subscription-Token": BRAVE_API_KEY, "Accept": "application/json"},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        return [
+            {"title": r.get("title", ""), "href": r.get("url", ""), "body": _strip_tags(r.get("description", ""))}
+            for r in (data.get("web") or {}).get("results", [])
+            if r.get("url")
+        ]
+    except Exception as exc:
+        logger.warning("Brave search failed: %s", exc)
+        return []
+
+
+def _search_ddg_html(query: str, max_results: int) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True, headers=BROWSER_HEADERS) as client:
+            resp = client.post("https://html.duckduckgo.com/html/", data={"q": query})
+            if resp.status_code != 200:
+                logger.warning("DDG html status %s", resp.status_code)
+                return []
             html = resp.text
 
         links = re.findall(
@@ -219,38 +299,116 @@ def _fallback_html_search(query: str, max_results: int = 6) -> list[dict[str, st
             flags=re.DOTALL | re.IGNORECASE,
         )
         snippets = re.findall(
-            r'<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</div>',
+            r'class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|td)>',
             html,
             flags=re.DOTALL | re.IGNORECASE,
         )
-
         for idx, (href, raw_title) in enumerate(links[:max_results]):
-            clean_href = urllib.parse.unquote(href)
-            if "uddg=" in clean_href:
-                parsed_qs = urllib.parse.parse_qs(urllib.parse.urlparse(clean_href).query)
-                if "uddg" in parsed_qs:
-                    clean_href = parsed_qs["uddg"][0]
-
-            title = re.sub(r"<[^>]+>", "", raw_title).strip()
-            snip_raw = ""
-            if idx < len(snippets):
-                snip_raw = snippets[idx][0] or snippets[idx][1] or ""
-            body = re.sub(r"<[^>]+>", "", snip_raw).strip()
-
-            if clean_href and title:
-                results.append({"title": title, "href": clean_href, "body": body})
+            url = _clean_ddg_href(href)
+            title = _strip_tags(raw_title)
+            body = _strip_tags(snippets[idx]) if idx < len(snippets) else ""
+            if url.startswith("http") and title:
+                results.append({"title": title, "href": url, "body": body})
     except Exception as exc:
-        logger.warning("Fallback search failed for '%s': %s", query, exc)
+        logger.warning("DDG html failed: %s", exc)
+    return results
+
+
+def _search_ddg_lite(query: str, max_results: int) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True, headers=BROWSER_HEADERS) as client:
+            resp = client.post("https://lite.duckduckgo.com/lite/", data={"q": query})
+            if resp.status_code != 200:
+                logger.warning("DDG lite status %s", resp.status_code)
+                return []
+            html = resp.text
+
+        links = re.findall(
+            r"<a[^>]*href=[\"']([^\"']+)[\"'][^>]*class=[\"']result-link[\"'][^>]*>(.*?)</a>"
+            r"|<a[^>]*class=[\"']result-link[\"'][^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        snippets = re.findall(
+            r"class=[\"']result-snippet[\"'][^>]*>(.*?)</td>",
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        for idx, m in enumerate(links[:max_results]):
+            href = m[0] or m[2]
+            raw_title = m[1] or m[3]
+            url = _clean_ddg_href(href)
+            title = _strip_tags(raw_title)
+            body = _strip_tags(snippets[idx]) if idx < len(snippets) else ""
+            if url.startswith("http") and title:
+                results.append({"title": title, "href": url, "body": body})
+    except Exception as exc:
+        logger.warning("DDG lite failed: %s", exc)
+    return results
+
+
+def _decode_bing_href(href: str) -> str:
+    href = href.replace("&amp;", "&")
+    if "bing.com/ck/a" in href:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+        u = (qs.get("u") or [""])[0]
+        if u.startswith("a1"):
+            u = u[2:]
+            try:
+                u += "=" * (-len(u) % 4)
+                return base64.urlsafe_b64decode(u).decode("utf-8", errors="replace")
+            except Exception:
+                return ""
+    return href
+
+
+def _search_bing(query: str, max_results: int) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True, headers=BROWSER_HEADERS) as client:
+            resp = client.get("https://www.bing.com/search", params={"q": query, "count": max_results * 2})
+            if resp.status_code != 200:
+                logger.warning("Bing status %s", resp.status_code)
+                return []
+            html = resp.text
+
+        blocks = re.findall(
+            r'<li[^>]*class="[^"]*b_algo[^"]*"[^>]*>(.*?)</li>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        for block in blocks:
+            m = re.search(r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', block, flags=re.DOTALL | re.IGNORECASE)
+            if not m:
+                continue
+            url = _decode_bing_href(m.group(1))
+            title = _strip_tags(m.group(2))
+            p = re.search(r"<p[^>]*>(.*?)</p>", block, flags=re.DOTALL | re.IGNORECASE)
+            body = _strip_tags(p.group(1)) if p else ""
+            if url.startswith("http") and title:
+                results.append({"title": title, "href": url, "body": body})
+            if len(results) >= max_results:
+                break
+    except Exception as exc:
+        logger.warning("Bing failed: %s", exc)
     return results
 
 
 def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
-    # بدون ddgs / lxml نهائياً: بحث HTTP مباشر
-    try:
-        return _fallback_html_search(query, max_results=max_results)
-    except BaseException as exc:  # noqa: BLE001
-        logger.warning("Search failed for '%s': %s", query, exc)
-        return []
+    """بحث متعدد المصادر: Tavily/Brave (إن توفر مفتاح) ثم DDG ثم Bing."""
+    engines = (_search_tavily, _search_brave, _search_ddg_html, _search_ddg_lite, _search_bing)
+    for engine in engines:
+        try:
+            results = engine(query, max_results)
+        except BaseException as exc:  # noqa: BLE001
+            logger.warning("%s crashed: %s", engine.__name__, exc)
+            continue
+        if results:
+            logger.info("Search '%s' served by %s (%d results)", query, engine.__name__, len(results))
+            return results
+    logger.warning("All search engines returned nothing for '%s'", query)
+    return []
 
 
 async def generate_search_queries(request_text: str, archive_text: str) -> list[str]:
