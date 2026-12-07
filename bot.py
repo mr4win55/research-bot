@@ -24,6 +24,8 @@ from telegram.ext import (
 )
 
 logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # يمنع ظهور التوكن في السجل
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("research_bot_v2")
 
 # ======================= الإعدادات =======================
