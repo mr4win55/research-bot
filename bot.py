@@ -8,24 +8,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from telegram import (
-    Update,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-)
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode, ChatAction
-from telegram.ext import (
-    Application,
-    CommandHandler,
-    MessageHandler,
-    CallbackQueryHandler,
-    ContextTypes,
-    filters,
-)
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 
-# ==============================================================================
-# الإعدادات والمتغيرات البيئية (Environment Configuration)
-# ==============================================================================
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
@@ -42,17 +28,14 @@ CLOUDFLARE_AI_MODEL = os.getenv(
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
 
-# مسارات قواعد البيانات والملفات المحلية
 ARCHIVE_DB_PATH = os.getenv("ARCHIVE_DB_PATH", "secretary.db").strip()
 ARCHIVE_TXT_PATH = os.getenv("ARCHIVE_TXT_PATH", "archive_dump.txt").strip()
 STATE_DB_PATH = os.getenv("STATE_DB_PATH", "bot_state.db").strip()
 
-# حدود الحصص الافتراضية القابلة للتعديل عبر البيئة
 CF_DAILY_NEURON_LIMIT = int(os.getenv("CF_DAILY_NEURON_LIMIT", "10000"))
 GEMINI_DAILY_REQ_LIMIT = int(os.getenv("GEMINI_DAILY_REQ_LIMIT", "250"))
 GEMINI_MONTHLY_REQ_LIMIT = int(os.getenv("GEMINI_MONTHLY_REQ_LIMIT", "5000"))
 
-# التحكم في الوصول (إذا حُدد ALLOWED_CHAT_ID يُقيد البوت عليه، وإلا يُسمح للجميع)
 ALLOWED_CHAT_ID_RAW = os.getenv("ALLOWED_CHAT_ID", "").strip()
 ALLOWED_CHAT_IDS = {
     int(x.strip()) for x in ALLOWED_CHAT_ID_RAW.split(",") if x.strip().lstrip("-").isdigit()
@@ -63,7 +46,6 @@ ARCHIVE_CHANNEL_ID = (
     int(ARCHIVE_CHANNEL_ID_RAW) if ARCHIVE_CHANNEL_ID_RAW.lstrip("-").isdigit() else None
 )
 
-# كلمات بدء البحث الإجباري
 FORCE_SEARCH_PREFIXES = (
     "بحث:",
     "ابحث:",
@@ -75,15 +57,10 @@ FORCE_SEARCH_PREFIXES = (
     "/search",
 )
 
-PENDING_TTL_SECONDS = 900  # 15 دقيقة لصلاحية زر الموافقة على البحث الخارجي
+PENDING_TTL_SECONDS = 900
 
 
-# ==============================================================================
-# قاعدة بيانات الحالة وعداد الحصة وسجل المحادثة والطلبات المعلقة
-# ==============================================================================
 class StateManager:
-    """يدير عداد الحصص، سجل المحادثة القصير، والطلبات المعلقة للأزرار التفاعلية."""
-
     def __init__(self, db_path: str):
         self.db_path = db_path
         self._init_db()
@@ -96,38 +73,22 @@ class StateManager:
     def _init_db(self) -> None:
         with self._connect() as conn:
             conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS quota_usage (
-                    day_key TEXT NOT NULL,
-                    month_key TEXT NOT NULL,
-                    cf_calls INTEGER NOT NULL DEFAULT 0,
-                    cf_neurons_est INTEGER NOT NULL DEFAULT 0,
-                    gemini_calls INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (day_key)
-                )
-                """
+                "CREATE TABLE IF NOT EXISTS quota_usage ("
+                "day_key TEXT NOT NULL, month_key TEXT NOT NULL, "
+                "cf_calls INTEGER NOT NULL DEFAULT 0, "
+                "cf_neurons_est INTEGER NOT NULL DEFAULT 0, "
+                "gemini_calls INTEGER NOT NULL DEFAULT 0, "
+                "PRIMARY KEY (day_key))"
             )
             conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS chat_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    chat_id INTEGER NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
-                )
-                """
+                "CREATE TABLE IF NOT EXISTS chat_history ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, "
+                "role TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)"
             )
             conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS pending_searches (
-                    token TEXT PRIMARY KEY,
-                    chat_id INTEGER NOT NULL,
-                    query TEXT NOT NULL,
-                    archive_records_json TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
-                )
-                """
+                "CREATE TABLE IF NOT EXISTS pending_searches ("
+                "token TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, "
+                "query TEXT NOT NULL, archive_records_json TEXT NOT NULL, created_at INTEGER NOT NULL)"
             )
             conn.commit()
 
@@ -139,10 +100,7 @@ class StateManager:
     def _ensure_day_row(self, conn: sqlite3.Connection) -> Tuple[str, str]:
         day_key, month_key = self._keys()
         conn.execute(
-            """
-            INSERT OR IGNORE INTO quota_usage (day_key, month_key)
-            VALUES (?, ?)
-            """,
+            "INSERT OR IGNORE INTO quota_usage (day_key, month_key) VALUES (?, ?)",
             (day_key, month_key),
         )
         return day_key, month_key
@@ -161,12 +119,7 @@ class StateManager:
         with self._connect() as conn:
             day_key, _ = self._ensure_day_row(conn)
             conn.execute(
-                """
-                UPDATE quota_usage
-                SET cf_calls = cf_calls + 1,
-                    cf_neurons_est = cf_neurons_est + ?
-                WHERE day_key = ?
-                """,
+                "UPDATE quota_usage SET cf_calls = cf_calls + 1, cf_neurons_est = cf_neurons_est + ? WHERE day_key = ?",
                 (max(1, int(est_neurons)), day_key),
             )
             conn.commit()
@@ -190,11 +143,7 @@ class StateManager:
         with self._connect() as conn:
             day_key, _ = self._ensure_day_row(conn)
             conn.execute(
-                """
-                UPDATE quota_usage
-                SET gemini_calls = gemini_calls + 1
-                WHERE day_key = ?
-                """,
+                "UPDATE quota_usage SET gemini_calls = gemini_calls + 1 WHERE day_key = ?",
                 (day_key,),
             )
             conn.commit()
@@ -207,12 +156,10 @@ class StateManager:
                 (day_key,),
             ).fetchone()
             month_row = conn.execute(
-                """
-                SELECT COALESCE(SUM(cf_calls), 0) AS cf_m_calls,
-                       COALESCE(SUM(cf_neurons_est), 0) AS cf_m_neurons,
-                       COALESCE(SUM(gemini_calls), 0) AS gem_m_calls
-                FROM quota_usage WHERE month_key = ?
-                """,
+                "SELECT COALESCE(SUM(cf_calls), 0) AS cf_m_calls, "
+                "COALESCE(SUM(cf_neurons_est), 0) AS cf_m_neurons, "
+                "COALESCE(SUM(gemini_calls), 0) AS gem_m_calls "
+                "FROM quota_usage WHERE month_key = ?",
                 (month_key,),
             ).fetchone()
             return {
@@ -234,23 +181,12 @@ class StateManager:
         now_ts = int(time.time())
         with self._connect() as conn:
             conn.execute(
-                """
-                INSERT INTO chat_history (chat_id, role, content, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
+                "INSERT INTO chat_history (chat_id, role, content, created_at) VALUES (?, ?, ?, ?)",
                 (chat_id, role, cleaned[:1500], now_ts),
             )
             conn.execute(
-                """
-                DELETE FROM chat_history
-                WHERE chat_id = ?
-                  AND id NOT IN (
-                      SELECT id FROM chat_history
-                      WHERE chat_id = ?
-                      ORDER BY id DESC
-                      LIMIT 12
-                  )
-                """,
+                "DELETE FROM chat_history WHERE chat_id = ? AND id NOT IN ("
+                "SELECT id FROM chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 12)",
                 (chat_id, chat_id),
             )
             conn.commit()
@@ -258,16 +194,10 @@ class StateManager:
     def get_recent_history(self, chat_id: int, limit: int = 6) -> List[Dict[str, str]]:
         with self._connect() as conn:
             rows = conn.execute(
-                """
-                SELECT role, content FROM chat_history
-                WHERE chat_id = ?
-                ORDER BY id DESC
-                LIMIT ?
-                """,
+                "SELECT role, content FROM chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
                 (chat_id, limit),
             ).fetchall()
-        ordered = list(reversed(rows))
-        return [{"role": r["role"], "content": r["content"]} for r in ordered]
+        return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
     def save_pending_search(
         self, token: str, chat_id: int, query: str, archive_records: List[Dict[str, Any]]
@@ -277,18 +207,9 @@ class StateManager:
         with self._connect() as conn:
             conn.execute("DELETE FROM pending_searches WHERE created_at < ?", (cutoff,))
             conn.execute(
-                """
-                INSERT OR REPLACE INTO pending_searches
-                    (token, chat_id, query, archive_records_json, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    token,
-                    chat_id,
-                    query,
-                    json.dumps(archive_records, ensure_ascii=False),
-                    now_ts,
-                ),
+                "INSERT OR REPLACE INTO pending_searches "
+                "(token, chat_id, query, archive_records_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (token, chat_id, query, json.dumps(archive_records, ensure_ascii=False), now_ts),
             )
             conn.commit()
 
@@ -298,11 +219,8 @@ class StateManager:
         with self._connect() as conn:
             conn.execute("DELETE FROM pending_searches WHERE created_at < ?", (cutoff,))
             row = conn.execute(
-                """
-                SELECT token, chat_id, query, archive_records_json, created_at
-                FROM pending_searches
-                WHERE token = ? AND chat_id = ?
-                """,
+                "SELECT token, chat_id, query, archive_records_json, created_at "
+                "FROM pending_searches WHERE token = ? AND chat_id = ?",
                 (token, chat_id),
             ).fetchone()
             if not row:
@@ -326,12 +244,7 @@ class StateManager:
             return cur.rowcount > 0
 
 
-# ==============================================================================
-# مستخرج أرشيف السكرتير المحلي (SQLite + ملف نصي + التقاط من القناة)
-# ==============================================================================
 class ArchiveReader:
-    """يقرأ ويبحث في أرشيف السكرتير المجمع من قنوات تيليجرام محلياً."""
-
     ARABIC_STOPWORDS = {
         "في", "من", "على", "الى", "إلى", "عن", "مع", "هذا", "هذه", "ذلك",
         "تلك", "التي", "الذي", "الذين", "ما", "ماذا", "كيف", "لماذا", "متى",
@@ -351,16 +264,10 @@ class ArchiveReader:
             return
         with sqlite3.connect(self.db_path, timeout=30) as conn:
             conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS archive_messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    source_channel TEXT,
-                    message_id INTEGER,
-                    message_date TEXT,
-                    content TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
-                )
-                """
+                "CREATE TABLE IF NOT EXISTS archive_messages ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, source_channel TEXT, "
+                "message_id INTEGER, message_date TEXT, "
+                "content TEXT NOT NULL, created_at INTEGER NOT NULL)"
             )
             conn.commit()
 
@@ -373,10 +280,8 @@ class ArchiveReader:
         now_ts = int(time.time())
         with sqlite3.connect(self.db_path, timeout=30) as conn:
             conn.execute(
-                """
-                INSERT INTO archive_messages (source_channel, message_id, message_date, content, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
+                "INSERT INTO archive_messages (source_channel, message_id, message_date, content, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (source_channel, message_id, message_date, text, now_ts),
             )
             conn.commit()
@@ -399,16 +304,13 @@ class ArchiveReader:
 
         candidates: List[Dict[str, Any]] = []
 
-        # 1. البحث في قاعدة بيانات SQLite للأرشيف
         if self.db_path and os.path.exists(self.db_path):
             try:
                 with sqlite3.connect(self.db_path, timeout=30) as conn:
                     conn.row_factory = sqlite3.Row
                     tables = [
                         r["name"]
-                        for r in conn.execute(
-                            "SELECT name FROM sqlite_master WHERE type='table'"
-                        ).fetchall()
+                        for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
                     ]
                     for tbl in tables:
                         if tbl == "sqlite_sequence":
@@ -418,12 +320,8 @@ class ArchiveReader:
                             for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
                         ]
                         text_cols = [
-                            c
-                            for c in cols
-                            if any(
-                                hint in c.lower()
-                                for hint in ("text", "content", "body", "message", "title", "note", "data")
-                            )
+                            c for c in cols
+                            if any(h in c.lower() for h in ("text", "content", "body", "message", "title", "note", "data"))
                         ]
                         if not text_cols:
                             continue
@@ -461,17 +359,14 @@ class ArchiveReader:
                                 continue
                             src_val = str(row_dict.get(source_col, tbl)) if source_col else tbl
                             dt_val = str(row_dict.get(date_col, "")) if date_col else ""
-                            candidates.append(
-                                {
-                                    "source": src_val,
-                                    "date": dt_val,
-                                    "text": combined_text[:900],
-                                }
-                            )
+                            candidates.append({
+                                "source": src_val,
+                                "date": dt_val,
+                                "text": combined_text[:900],
+                            })
             except Exception as exc:
                 logger.warning("Archive SQLite search warning: %s", exc)
 
-        # 2. البحث في الملف النصي الاحتياطي للأرشيف إن وجد
         if self.txt_path and os.path.exists(self.txt_path):
             try:
                 with open(self.txt_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -482,17 +377,14 @@ class ArchiveReader:
                 for blk in reversed(blocks[-500:]):
                     low = blk.lower()
                     if not keywords or any(kw in low for kw in keywords):
-                        candidates.append(
-                            {
-                                "source": os.path.basename(self.txt_path),
-                                "date": "",
-                                "text": blk[:900],
-                            }
-                        )
+                        candidates.append({
+                            "source": os.path.basename(self.txt_path),
+                            "date": "",
+                            "text": blk[:900],
+                        })
             except Exception as exc:
                 logger.warning("Archive TXT search warning: %s", exc)
 
-        # تسجيل النقاط وحذف التكرار
         scored: List[Tuple[int, Dict[str, Any]]] = []
         seen_texts = set()
         for item in candidates:
@@ -508,12 +400,7 @@ class ArchiveReader:
         return [item for _, item in scored[:limit]]
 
 
-# ==============================================================================
-# عميل Cloudflare Workers AI وعميل Gemini API للبحث الخارجي
-# ==============================================================================
 class CloudflareAIClient:
-    """قائد التفكير، تقييم كفاية الأرشيف، وتنسيق الإجابة النهائية."""
-
     def __init__(self, account_id: str, api_token: str, model: str, state: StateManager):
         self.account_id = account_id
         self.api_token = api_token
@@ -545,10 +432,7 @@ class CloudflareAIClient:
             logger.info("Cloudflare daily neuron quota reached.")
             return None
 
-        url = (
-            f"https://api.cloudflare.com/client/v4/accounts/"
-            f"{self.account_id}/ai/run/{self.model}"
-        )
+        url = f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}/ai/run/{self.model}"
         headers = {
             "Authorization": f"Bearer {self.api_token}",
             "Content-Type": "application/json",
@@ -600,7 +484,6 @@ class CloudflareAIClient:
         archive_records: List[Dict[str, Any]],
         force_external: bool,
     ) -> Dict[str, Any]:
-        """يحلل الاستفهام والسياق والسجلات المستخرجة من الأرشيف ويحدد الحاجة لبحث خارجي."""
         history_txt = "\n".join(
             f"- {h['role']}: {h['content'][:220]}" for h in history[-4:]
         ) or "لا يوجد سياق سابق."
@@ -618,11 +501,11 @@ class CloudflareAIClient:
             "والسجلات المستخرجة من أرشيف قنوات تيليجرام، ثم إرجاع JSON صالح فقط بدون أي نص خارج JSON.\n"
             "الصيغة المطلوبة:\n"
             "{\n"
-            '  "refined_query": "صياغة واضحة ومباشرة للسؤال أو البحث",\n'
-            '  "extra_keywords": ["كلمة1", "كلمة2"],\n'
-            '  "archive_sufficient": true,\n'
-            '  "missing_info_reason": "سبب النقص أو الحاجة للبحث الخارجي إن وجد",\n'
-            '  "suggested_format": "نقاط أو جدول أو بيانات أو ملخص"\n'
+            "  \"refined_query\": \"صياغة واضحة ومباشرة للسؤال أو البحث\",\n"
+            "  \"extra_keywords\": [\"كلمة1\", \"كلمة2\"],\n"
+            "  \"archive_sufficient\": true,\n"
+            "  \"missing_info_reason\": \"سبب النقص أو الحاجة للبحث الخارجي إن وجد\",\n"
+            "  \"suggested_format\": \"نقاط أو جدول أو بيانات أو ملخص\"\n"
             "}\n"
             "قواعد:\n"
             "- لا تختلق معلومات غير موجودة في السجلات.\n"
@@ -679,7 +562,6 @@ class CloudflareAIClient:
         suggested_format: str = "نقاط",
         only_archive_mode: bool = False,
     ) -> Optional[str]:
-        """ينظم الإجابة النهائية (نقاط / جدول / بيانات) مع فصل واضح بين الأرشيف والبحث الخارجي."""
         if archive_records:
             arch_block = "\n".join(
                 f"- [{r.get('source', 'أرشيف')}] ({r.get('date', '')}): {r.get('text', '')[:500]}"
@@ -722,8 +604,6 @@ class CloudflareAIClient:
 
 
 class GeminiResearchClient:
-    """ينفذ البحث الخارجي عبر Gemini API (مع Google Search Grounding عند توفره)."""
-
     def __init__(self, api_key: str, model: str, state: StateManager):
         self.api_key = api_key
         self.model = model
@@ -750,14 +630,10 @@ class GeminiResearchClient:
                 "sources": [],
             }
 
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:generateContent?key={self.api_key}"
-        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
         prompt_text = (
             "ابحث بدقة وأجب عن الاستفهام التالي مع ذكر الحقائق والروابط والمصادر الواضحة "
-            "وتجنب التخمين غير المدعوم:\n"
-            f"{query}"
+            f"وتجنب التخمين غير المدعوم:\n{query}"
         )
 
         payload_with_grounding = {
@@ -827,9 +703,6 @@ class GeminiResearchClient:
             }
 
 
-# ==============================================================================
-# منسق الردود المجانية المحلية (Fallback) وتقسيم رسائل تيليجرام
-# ==============================================================================
 def format_free_local_report(query: str, archive_records: List[Dict[str, Any]], note: str = "") -> str:
     lines: List[str] = []
     if note:
@@ -892,9 +765,6 @@ def parse_force_search_query(raw_text: str) -> Tuple[bool, str]:
     return False, text
 
 
-# ==============================================================================
-# معالجات أوامر وأحداث بوت تيليجرام
-# ==============================================================================
 class BotHandlers:
     def __init__(
         self,
@@ -987,7 +857,6 @@ class BotHandlers:
         await self._process_query(update, query, force_external=True)
 
     async def handle_channel_post(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """يلتقط منشورات قناة الأرشيف تلقائياً إذا حُدد ARCHIVE_CHANNEL_ID."""
         post = update.channel_post or update.edited_channel_post
         if not post or not post.chat:
             return
@@ -1024,7 +893,6 @@ class BotHandlers:
         archive_records: List[Dict[str, Any]],
         suggested_format: str = "نقاط",
     ) -> Tuple[str, bool]:
-        """ينفذ البحث الخارجي عبر Gemini ثم ينسقه عبر Cloudflare Workers AI."""
         ext_res = await self.gemini.search_external(query)
         if not ext_res.get("ok"):
             err_msg = ext_res.get("error") or "تعذر إتمام البحث الخارجي."
@@ -1196,9 +1064,6 @@ class BotHandlers:
                     await cq.message.reply_text(part, disable_web_page_preview=True)
 
 
-# ==============================================================================
-# تشغيل البوت (Long Polling أو Webhook حسب توفر WEBHOOK_URL)
-# ==============================================================================
 def build_application() -> Application:
     if not TELEGRAM_BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN غير مضبوط في متغيرات البيئة.")
