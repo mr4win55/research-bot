@@ -286,7 +286,7 @@ class ArchiveReader:
         return str(v) if v is not None else ""
 
     def _read_db(self, path: str, kws: List[str]) -> Dict[str, Any]:
-        out = {"hits": [], "stats": [], "backup": None, "real": 0}
+        out = {"hits": [], "stats": [], "backup": None, "real": 0, "notices": 0}
         try:
             conn = sqlite3.connect("file:" + quote(os.path.abspath(path)) + "?mode=ro", uri=True, timeout=10)
             conn.row_factory = sqlite3.Row
@@ -344,6 +344,7 @@ class ArchiveReader:
                     text = " | ".join(parts)
                     nt = norm(text)
                     if BACKUP_MARK in nt:
+                        out["notices"] += 1
                         if out["backup"] is None:
                             out["backup"] = text
                         continue
@@ -393,6 +394,39 @@ class ArchiveReader:
         except Exception as exc:
             logger.warning("txt read error (%s): %s", path, exc)
         return out
+
+    def diagnose(self) -> str:
+        """تقرير فحص: هل يقرأ البوت بيانات حقيقية أم إشعار النسخة فقط؟ (بدون أي حصة)"""
+        L, total_real = [], 0
+        for label, p in (("القاعدة الرئيسية", self.db_path), ("النسخة المستوردة", BACKUP_DB)):
+            if not p or not os.path.exists(p):
+                L.append(f"• {label}: غير موجودة (`{p}`)")
+                continue
+            r = self._read_db(p, [])
+            total_real += r["real"]
+            L.append(
+                f"• {label}: `{p}` — {os.path.getsize(p) // 1024}KB | "
+                f"سجلات حقيقية: {r['real']} | إشعارات نسخ: {r['notices']}"
+            )
+            for tbl, cnt, groups in r["stats"]:
+                g = " ؛ ".join(
+                    f"{c}: " + "، ".join(f"{v}={n}" for v, n in items) for c, items in groups.items()
+                )
+                L.append(f"   - جدول {tbl}: {cnt} صف" + (f" ({g})" if g else ""))
+            if not r["stats"]:
+                L.append("   - لا توجد جداول بأعمدة نصية قابلة للبحث")
+        for label, p in (("ملف TXT", self.txt_path), ("TXT مستورد", BACKUP_TXT)):
+            if p and os.path.exists(p):
+                r = self._read_txt(p, [])
+                total_real += r["real"]
+                L.append(f"• {label}: `{p}` — كتل حقيقية: {r['real']}")
+        verdict = (
+            f"✅ **يقرأ من داخل الأرشيف** (إجمالي السجلات الحقيقية: {total_real})"
+            if total_real > 0
+            else "❌ **لا يقرأ من داخل الأرشيف** — يرى إشعار النسخة فقط أو لا شيء. "
+                 "أرسل ملف `.db` للقناة أو اضبط `ARCHIVE_DB_PATH`."
+        )
+        return verdict + "\n\n" + "\n".join(L)
 
     def search(self, query: str, limit: int = 8) -> Dict[str, Any]:
         kws, overview, wants_ai = parse_query(query)
@@ -665,6 +699,11 @@ class BotHandlers:
             f"• نسخة أرشيف مستوردة: {'نعم' if has_db else 'لا'}",
         )
 
+    async def cmd_diag(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        await self._reply(update.effective_message, self.archive.diagnose())
+
     async def cmd_web(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
             return
@@ -806,6 +845,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("start", h.cmd_start))
     app.add_handler(CommandHandler("status", h.cmd_status))
     app.add_handler(CommandHandler("web", h.cmd_web))
+    app.add_handler(CommandHandler("diag", h.cmd_diag))
     app.add_handler(MessageHandler(
         filters.UpdateType.CHANNEL_POST | filters.UpdateType.EDITED_CHANNEL_POST, h.handle_channel_post
     ))
