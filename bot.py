@@ -31,18 +31,32 @@ logger = logging.getLogger(__name__)
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "").strip()
 ALLOWED_CHAT_ID_RAW = os.getenv("ALLOWED_CHAT_ID", "").strip()
+ARCHIVE_CHANNEL_ID_RAW = os.getenv("ARCHIVE_CHANNEL_ID", "").strip()
 MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-small-latest").strip()
 PORT = int(os.getenv("PORT", "10000"))
 
-ALLOWED_CHAT_ID: int | None = None
-if ALLOWED_CHAT_ID_RAW:
-    try:
-        ALLOWED_CHAT_ID = int(ALLOWED_CHAT_ID_RAW)
-    except ValueError:
-        logger.warning("ALLOWED_CHAT_ID ليس رقماً صحيحاً؛ سيتم تجاهل التقييد الرقمي.")
 
-# أرشيف بسيط داخل الذاكرة لآخر الأبحاث لكل محادثة
+def parse_optional_int(raw: str, name: str) -> int | None:
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        logger.warning("%s ليس رقماً صحيحاً؛ سيتم تجاهله.", name)
+        return None
+
+
+ALLOWED_CHAT_ID: int | None = parse_optional_int(ALLOWED_CHAT_ID_RAW, "ALLOWED_CHAT_ID")
+ARCHIVE_CHANNEL_ID: int | None = parse_optional_int(ARCHIVE_CHANNEL_ID_RAW, "ARCHIVE_CHANNEL_ID")
+
+# أرشيف آخر الأبحاث لكل محادثة
 RESEARCH_ARCHIVE: dict[int, list[dict[str, Any]]] = {}
+
+# تخزين محتوى ملف أرشيف السكرتير المجلوب من القناة الخاصة
+SECRETARY_ARCHIVE_DATA: dict[str, str] = {
+    "name": "",
+    "content": "",
+}
 
 
 class HealthCheckHandler(BaseHTTPRequestHandler):
@@ -84,7 +98,7 @@ async def call_mistral(prompt: str) -> str:
         "messages": [{"role": "user", "content": prompt}],
     }
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=90.0) as client:
         response = await client.post(url, headers=headers, json=payload)
         response.raise_for_status()
         data = response.json()
@@ -94,6 +108,31 @@ async def call_mistral(prompt: str) -> str:
         return ""
     message = choices[0].get("message") or {}
     return (message.get("content") or "").strip()
+
+
+async def handle_channel_archive_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """يلتقط ملف أو رسالة أرشيف السكرتير المرسلة في القناة الخاصة."""
+    msg = update.channel_post or update.edited_channel_post
+    if not msg or ARCHIVE_CHANNEL_ID is None or msg.chat.id != ARCHIVE_CHANNEL_ID:
+        return
+
+    if msg.document:
+        doc = msg.document
+        file_name = doc.file_name or "secretary_archive.txt"
+        try:
+            tg_file = await context.bot.get_file(doc.file_id)
+            raw_bytes = await tg_file.download_as_bytearray()
+            text = bytes(raw_bytes).decode("utf-8", errors="replace").strip()
+            if text:
+                SECRETARY_ARCHIVE_DATA["name"] = file_name
+                SECRETARY_ARCHIVE_DATA["content"] = text[:12000]
+                logger.info("تم تحديث ملف أرشيف السكرتير من القناة: %s", file_name)
+        except Exception as exc:
+            logger.exception("تعذر قراءة ملف الأرشيف من القناة: %s", exc)
+    elif msg.text:
+        SECRETARY_ARCHIVE_DATA["name"] = "channel_note"
+        SECRETARY_ARCHIVE_DATA["content"] = msg.text.strip()[:12000]
+        logger.info("تم تحديث نص أرشيف السكرتير من القناة.")
 
 
 def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
@@ -110,14 +149,21 @@ def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
     return results
 
 
-async def generate_search_queries(topic: str) -> list[str]:
+async def generate_search_queries(request_text: str, archive_text: str) -> list[str]:
     if not MISTRAL_API_KEY:
-        return [topic]
+        return [request_text]
 
+    archive_section = (
+        f"معلومات من ملف أرشيف السكرتير:\n{archive_text[:4000]}\n\n"
+        if archive_text
+        else ""
+    )
     prompt = (
-        "حوّل موضوع البحث التالي إلى 3 استعلامات بحث قصيرة ودقيقة لمحرك البحث "
-        "(باللغة المناسبة للموضوع، دون ترقيم زائد أو شرح). أعد النتيجة كقائمة JSON من نصوص فقط.\n"
-        f"الموضوع: {topic}"
+        "أنت مساعد بحثي ذكي. ادمج معلومات أرشيف السكرتير (إن وُجدت) مع طلب المستخدم "
+        "لتوليد 3 استعلامات بحث قصيرة ودقيقة لمحرك البحث (باللغة المناسبة للموضوع، "
+        "دون ترقيم زائد أو شرح). أعد النتيجة كقائمة JSON من نصوص فقط.\n\n"
+        f"{archive_section}"
+        f"طلب المستخدم: {request_text}"
     )
     try:
         content = await call_mistral(prompt)
@@ -129,12 +175,16 @@ async def generate_search_queries(topic: str) -> list[str]:
                 return queries[:3]
     except Exception:
         pass
-    return [topic]
+    return [request_text]
 
 
-async def synthesize_research(topic: str, sources: list[dict[str, str]]) -> str:
+async def synthesize_organized_response(
+    request_text: str,
+    archive_text: str,
+    sources: list[dict[str, str]],
+) -> str:
     if not MISTRAL_API_KEY:
-        lines = [f"نتائج البحث حول: {topic}\n"]
+        lines = [f"الطلب: {request_text}\n", "نتائج البحث:\n"]
         for idx, s in enumerate(sources, start=1):
             lines.append(f"{idx}. {s['title']}\n{s['body']}\n{s['href']}\n")
         return "\n".join(lines)
@@ -143,25 +193,56 @@ async def synthesize_research(topic: str, sources: list[dict[str, str]]) -> str:
         f"- [{i}] العنوان: {s['title']} | الرابط: {s['href']} | الملخص: {s['body']}"
         for i, s in enumerate(sources, start=1)
     )
+    archive_block = (
+        f"محتوى ملف أرشيف السكرتير:\n{archive_text[:6000]}\n\n"
+        if archive_text
+        else "لا يوجد ملف أرشيف سكرتير محمّل حالياً.\n\n"
+    )
     prompt = (
-        "أنت باحث دقيق ومنظّم. لخّص المعلومات التالية للإجابة عن الموضوع المطلوب "
-        "بأسلوب واضح ومنهجي مع الإشارة إلى أرقام المصادر [1]، [2]، إلخ، وتجنّب اختلاق أي معلومة "
-        "غير موجودة في المصادر.\n\n"
-        f"الموضوع: {topic}\n\n"
-        f"المصادر:\n{formatted_sources}"
+        "أنت سكرتير وباحث منظّم للغاية. استخدم معلومات ملف أرشيف السكرتير ونتائج البحث "
+        "للإجابة عن طلب المستخدم، ثم رتّب الإجابة والنتائج بدقة حسب التنظيم أو الصيغة "
+        "التي طلبها المستخدم. أشر إلى أرقام المصادر [1]، [2]، إلخ عند الاستناد لنتائج البحث، "
+        "وميّز بوضوح بين معلومات الأرشيف وما جاء من نتائج البحث دون اختلاق معلومات غير موجودة.\n\n"
+        f"{archive_block}"
+        f"طلب المستخدم وطريقة التنظيم المطلوبة:\n{request_text}\n\n"
+        f"نتائج البحث:\n{formatted_sources}"
     )
     text = await call_mistral(prompt)
-    return text or "تعذر إنشاء التقرير."
+    return text or "تعذر إنشاء التقرير المنظّم."
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_authorized(update) or not update.message:
         return
+    archive_status = (
+        f"محمّل ({SECRETARY_ARCHIVE_DATA['name']})"
+        if SECRETARY_ARCHIVE_DATA["content"]
+        else "غير محمّل بعد (أرسل أو أعد توجيه ملف الأرشيف في القناة الخاصة)"
+    )
     await update.message.reply_text(
-        "أهلاً بك! أرسل أي موضوع بحث وسأقوم بتوليد استعلامات، البحث في الويب، وإعداد ملخص بالمصادر.\n"
+        "أهلاً بك! أرسل طلبك مع طريقة التنظيم المطلوبة وسأدمجه مع أرشيف السكرتير وأبحث وأرتّب لك الإجابة.\n"
+        f"حالة ملف أرشيف السكرتير: {archive_status}\n\n"
         "الأوامر المتاحة:\n"
         "/start - بدء الاستخدام\n"
-        "/archive - عرض آخر الأبحاث المحفوظة في هذه الجلسة"
+        "/archive - عرض آخر الأبحاث المحفوظة\n"
+        "/secretary - عرض حالة ملف أرشيف السكرتير المحمّل"
+    )
+
+
+async def secretary_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_authorized(update) or not update.message:
+        return
+    if not SECRETARY_ARCHIVE_DATA["content"]:
+        await update.message.reply_text(
+            "لم يتم التقاط ملف أرشيف السكرتير بعد.\n"
+            "تأكد من إضافة البوت كمشرف في القناة الخاصة، ثم أرسل الملف أو أعد توجيهه داخل القناة."
+        )
+        return
+    preview = SECRETARY_ARCHIVE_DATA["content"][:500]
+    await update.message.reply_text(
+        f"📁 ملف الأرشيف النشط: {SECRETARY_ARCHIVE_DATA['name']}\n"
+        f"الطول المحفوظ: {len(SECRETARY_ARCHIVE_DATA['content'])} حرف\n\n"
+        f"مقتطف:\n{preview}"
     )
 
 
@@ -184,14 +265,15 @@ async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_
     if not is_authorized(update) or not update.message or not update.message.text or not update.effective_chat:
         return
 
-    topic = update.message.text.strip()
-    if not topic:
+    request_text = update.message.text.strip()
+    if not request_text:
         return
 
-    status_msg = await update.message.reply_text("🔎 جاري تجهيز استعلامات البحث...")
+    archive_text = SECRETARY_ARCHIVE_DATA.get("content", "")
+    status_msg = await update.message.reply_text("📁 جاري دمج أرشيف السكرتير وتجهيز استعلامات البحث...")
 
     try:
-        queries = await generate_search_queries(topic)
+        queries = await generate_search_queries(request_text, archive_text)
         await status_msg.edit_text(f"🌐 جاري البحث في الويب ({len(queries)} استعلامات)...")
 
         all_results: list[dict[str, str]] = []
@@ -205,21 +287,21 @@ async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_
                     all_results.append(item)
 
         if not all_results:
-            await status_msg.edit_text("لم أجد نتائج بحث كافية لهذا الموضوع. جرّب صياغة أخرى.")
+            await status_msg.edit_text("لم أجد نتائج بحث كافية لهذا الطلب. جرّب صياغة أخرى.")
             return
 
-        await status_msg.edit_text("✍️ جاري تحليل النتائج وصياغة التقرير...")
-        report = await synthesize_research(topic, all_results[:8])
+        await status_msg.edit_text("🗂️ جاري ترتيب النتائج وصياغة الإجابة حسب طلبك...")
+        organized_reply = await synthesize_organized_response(request_text, archive_text, all_results[:8])
 
         sources_text = "\n".join(
             f"[{i}] {s['title']} - {s['href']}"
             for i, s in enumerate(all_results[:8], start=1)
         )
-        full_reply = f"{report}\n\n🔗 المصادر:\n{sources_text}"
+        full_reply = f"{organized_reply}\n\n🔗 المصادر:\n{sources_text}"
 
         chat_id = update.effective_chat.id
         RESEARCH_ARCHIVE.setdefault(chat_id, []).append(
-            {"topic": topic, "sources": all_results[:8]}
+            {"topic": request_text, "sources": all_results[:8]}
         )
 
         await status_msg.delete()
@@ -229,8 +311,8 @@ async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_
             await update.message.reply_text(full_reply[i : i + max_len], disable_web_page_preview=True)
 
     except Exception as exc:
-        logger.exception("Error while processing research topic: %s", exc)
-        await status_msg.edit_text(f"⚠️ حدث خطأ أثناء البحث: {exc}")
+        logger.exception("Error while processing organized research request: %s", exc)
+        await status_msg.edit_text(f"⚠️ حدث خطأ أثناء المعالجة: {exc}")
 
 
 def main() -> None:
@@ -241,7 +323,9 @@ def main() -> None:
 
     app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start_command))
+    app.add_handler(CommandHandler("secretary", secretary_command))
     app.add_handler(CommandHandler("archive", archive_command))
+    app.add_handler(MessageHandler(filters.ChatType.CHANNEL, handle_channel_archive_update))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_research_message))
 
     logger.info("Bot is running...")
