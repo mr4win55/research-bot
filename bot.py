@@ -1,3 +1,12 @@
+import site
+from pathlib import Path
+
+# إضافة حزم البيئة الافتراضية .venv إن وُجدت قبل استيراد المكتبات الخارجية
+_venv_site = Path(__file__).resolve().parent / ".venv" / "lib"
+if _venv_site.exists():
+    for _p in _venv_site.glob("python*/site-packages"):
+        site.addsitedir(str(_p))
+
 import asyncio
 import json
 import logging
