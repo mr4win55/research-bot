@@ -858,6 +858,7 @@ def main() -> None:
     if not TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is missing.")
         raise SystemExit(1)
+    logger.info("VERSION v2-diag loaded")
     app = build_application()
     webhook_url = os.getenv("WEBHOOK_URL", "").strip()
     port = int(os.getenv("PORT", "10000"))
