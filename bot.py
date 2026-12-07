@@ -16,7 +16,7 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
-logger = logging.getLogger("secretary_orchestrator_bot")
+logger = logging.getLogger("research_bot_orchestrator")
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
@@ -49,6 +49,9 @@ ARCHIVE_CHANNEL_ID = (
 FORCE_SEARCH_PREFIXES = (
     "بحث:",
     "ابحث:",
+    "بحث ويب:",
+    "بحث في الويب:",
+    "الويب:",
     "بحث ",
     "ابحث ",
     "بحث\n",
@@ -815,7 +818,7 @@ class BotHandlers:
         msg = (
             "🤖 **أهلاً بك في مساعد أرشيف السكرتير الذكي**\n\n"
             "• **الاستفهام العادي:** يقرأ السياق ويستخرج من أرشيف القنوات المجمّعة عبر **Cloudflare Workers AI** وينسق الإجابة (نقاط / جدول / بيانات). إذا وجد نقصاً يعرض المتوفر ويخيرك بين البحث الخارجي أو الاكتفاء بالأرشيف.\n"
-            "• **البحث الإجباري:** ابدأ رسالتك بكلمة `بحث:` أو `ابحث:` أو `/web` لتنفيذ بحث خارجي فوري عبر **Gemini** ثم تنسيقه عبر **Cloudflare**.\n\n"
+            "• **البحث الإجباري:** ابدأ رسالتك بكلمة `بحث:` أو `ابحث:` أو `الويب:` أو `/web` لتنفيذ بحث خارجي فوري عبر **Gemini** ثم تنسيقه عبر **Cloudflare**.\n\n"
             "📊 **حالة الحصة اليومية (`{day}`):**\n"
             "• Cloudflare Neurons: `{cf_n}` / `{cf_lim}`\n"
             "• Gemini اليوم: `{gem_d}` / `{gem_d_lim}` (الشهر `{m}`: `{gem_m}` / `{gem_m_lim}`)\n\n"
@@ -1099,12 +1102,15 @@ def build_application() -> Application:
 
 
 def main() -> None:
+    if not TELEGRAM_BOT_TOKEN:
+        logger.error("TELEGRAM_BOT_TOKEN is missing in environment variables.")
+        raise SystemExit(1)
     app = build_application()
     webhook_url = os.getenv("WEBHOOK_URL", "").strip()
     port = int(os.getenv("PORT", "10000"))
 
     if webhook_url:
-        logger.info("Starting bot in webhook mode on port %s", port)
+        logger.info("Starting research-bot in webhook mode on port %s", port)
         app.run_webhook(
             listen="0.0.0.0",
             port=port,
@@ -1113,9 +1119,10 @@ def main() -> None:
             drop_pending_updates=True,
         )
     else:
-        logger.info("Starting bot in polling mode")
+        logger.info("Starting research-bot in polling mode")
         app.run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
     main()
+00
