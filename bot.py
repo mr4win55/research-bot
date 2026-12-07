@@ -10,7 +10,14 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode, ChatAction
-from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    MessageHandler,
+    CallbackQueryHandler,
+    ContextTypes,
+    filters,
+)
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -26,7 +33,12 @@ CLOUDFLARE_AI_MODEL = os.getenv(
 ).strip()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_FALLBACK_MODELS = [
+    m.strip()
+    for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-4-hydrogen").split(",")
+    if m.strip()
+]
 
 ARCHIVE_DB_PATH = os.getenv("ARCHIVE_DB_PATH", "secretary.db").strip()
 ARCHIVE_TXT_PATH = os.getenv("ARCHIVE_TXT_PATH", "archive_dump.txt").strip()
@@ -254,8 +266,11 @@ class ArchiveReader:
         "هل", "كان", "كانت", "يكون", "أو", "او", "و", "ثم", "قد", "لقد",
         "كل", "بعض", "غير", "بين", "عند", "حتى", "إذا", "اذا", "لو", "لم",
         "لن", "لا", "نعم", "انا", "أنا", "أنت", "هو", "هي", "هم",
-        "شيء", "معلومات", "تفاصيل", "لي", "لك", "به", "بها",
+        "شيء", "معلومات", "تفاصيل", "لي", "لك", "به", "بها", "هات", "محتوى",
+        "الارشيف", "الأرشيف", "كلمة",
     }
+
+    BACKUP_MARKERS = ("secretarydbbackup",)
 
     def __init__(self, db_path: str, txt_path: str):
         self.db_path = db_path
@@ -265,6 +280,9 @@ class ArchiveReader:
     def _ensure_archive_db(self) -> None:
         if not self.db_path:
             return
+        parent = os.path.dirname(self.db_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         with sqlite3.connect(self.db_path, timeout=30) as conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS archive_messages ("
@@ -291,21 +309,37 @@ class ArchiveReader:
 
     @classmethod
     def extract_keywords(cls, query: str) -> List[str]:
-        cleaned = re.sub(r"[^\w\u0600-\u06FF\s]+", " ", query.lower())
+        cleaned = re.sub(r"[^\w\u0600-\u06FF\s]+", " ", (query or "").lower())
         parts = [p.strip() for p in cleaned.split() if len(p.strip()) >= 2]
         keywords = [p for p in parts if p not in cls.ARABIC_STOPWORDS]
         return keywords[:8] if keywords else parts[:5]
+
+    @classmethod
+    def _is_backup_record(cls, text: str) -> bool:
+        low = (text or "").lower()
+        return any(m in low for m in cls.BACKUP_MARKERS)
+
+    def _rank_table(self, tbl: str, cols: List[str], text_cols: List[str]) -> int:
+        name_low = tbl.lower()
+        score = 0
+        if "message" in name_low or "archive" in name_low or "post" in name_low or "content" in name_low:
+            score += 10
+        if "backup" in name_low or "log" in name_low or "meta" in name_low or "stat" in name_low:
+            score -= 10
+        score += len(text_cols)
+        return score
 
     def search(self, query: str, extra_keywords: Optional[List[str]] = None, limit: int = 8) -> List[Dict[str, Any]]:
         keywords = self.extract_keywords(query)
         if extra_keywords:
             for kw in extra_keywords:
                 k = kw.strip().lower()
-                if len(k) >= 2 and k not in keywords:
+                if len(k) >= 2 and k not in keywords and k not in self.ARABIC_STOPWORDS:
                     keywords.append(k)
         keywords = keywords[:10]
 
-        candidates: List[Dict[str, Any]] = []
+        content_candidates: List[Dict[str, Any]] = []
+        backup_candidates: List[Dict[str, Any]] = []
 
         if self.db_path and os.path.exists(self.db_path):
             try:
@@ -315,6 +349,7 @@ class ArchiveReader:
                         r["name"]
                         for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
                     ]
+                    ranked_tables: List[Tuple[int, str, List[str], List[str]]] = []
                     for tbl in tables:
                         if tbl == "sqlite_sequence":
                             continue
@@ -323,18 +358,29 @@ class ArchiveReader:
                             for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
                         ]
                         text_cols = [
-                            c for c in cols
-                            if any(h in c.lower() for h in ("text", "content", "body", "message", "title", "note", "data"))
+                            c
+                            for c in cols
+                            if any(
+                                h in c.lower()
+                                for h in ("text", "content", "body", "message", "title", "note", "data")
+                            )
                         ]
-                        if not text_cols:
-                            continue
+                        if text_cols:
+                            ranked_tables.append((self._rank_table(tbl, cols, text_cols), tbl, cols, text_cols))
 
+                    ranked_tables.sort(key=lambda x: x[0], reverse=True)
+
+                    for _, tbl, cols, text_cols in ranked_tables:
                         source_col = next(
                             (c for c in cols if "channel" in c.lower() or "source" in c.lower()),
                             None,
                         )
                         date_col = next(
-                            (c for c in cols if "date" in c.lower() or "time" in c.lower() or "created" in c.lower()),
+                            (
+                                c
+                                for c in cols
+                                if "date" in c.lower() or "time" in c.lower() or "created" in c.lower()
+                            ),
                             None,
                         )
 
@@ -346,10 +392,11 @@ class ArchiveReader:
                                 like_clauses.append("(" + " OR ".join(sub_or) + ")")
                                 params.extend([f"%{kw}%"] * len(text_cols))
                             where_sql = " WHERE " + " OR ".join(like_clauses)
-                            sql = f"SELECT * FROM {tbl}{where_sql} ORDER BY rowid DESC LIMIT 60"
+                            sql = f"SELECT * FROM {tbl}{where_sql} ORDER BY rowid DESC LIMIT 120"
                             rows = conn.execute(sql, params).fetchall()
                         else:
-                            rows = conn.execute(f"SELECT * FROM {tbl} ORDER BY rowid DESC LIMIT 20").fetchall()
+                            sql = f"SELECT * FROM {tbl} ORDER BY rowid DESC LIMIT 40"
+                            rows = conn.execute(sql).fetchall()
 
                         for r in rows:
                             row_dict = dict(r)
@@ -362,11 +409,15 @@ class ArchiveReader:
                                 continue
                             src_val = str(row_dict.get(source_col, tbl)) if source_col else tbl
                             dt_val = str(row_dict.get(date_col, "")) if date_col else ""
-                            candidates.append({
+                            entry = {
                                 "source": src_val,
                                 "date": dt_val,
-                                "text": combined_text[:900],
-                            })
+                                "text": combined_text[:1500],
+                            }
+                            if self._is_backup_record(combined_text):
+                                backup_candidates.append(entry)
+                            else:
+                                content_candidates.append(entry)
             except Exception as exc:
                 logger.warning("Archive SQLite search warning: %s", exc)
 
@@ -377,26 +428,33 @@ class ArchiveReader:
                 blocks = [b.strip() for b in re.split(r"\n\s*\n+|---+", raw_content) if b.strip()]
                 if not blocks and raw_content.strip():
                     blocks = [line.strip() for line in raw_content.splitlines() if line.strip()]
-                for blk in reversed(blocks[-500:]):
+                for blk in reversed(blocks[-800:]):
                     low = blk.lower()
                     if not keywords or any(kw in low for kw in keywords):
-                        candidates.append({
+                        entry = {
                             "source": os.path.basename(self.txt_path),
                             "date": "",
-                            "text": blk[:900],
-                        })
+                            "text": blk[:1500],
+                        }
+                        if self._is_backup_record(blk):
+                            backup_candidates.append(entry)
+                        else:
+                            content_candidates.append(entry)
             except Exception as exc:
                 logger.warning("Archive TXT search warning: %s", exc)
 
+        pool = content_candidates if content_candidates else backup_candidates
         scored: List[Tuple[int, Dict[str, Any]]] = []
         seen_texts = set()
-        for item in candidates:
-            norm_key = item["text"][:220].strip().lower()
+        for item in pool:
+            norm_key = item["text"][:260].strip().lower()
             if not norm_key or norm_key in seen_texts:
                 continue
             seen_texts.add(norm_key)
             low_t = item["text"].lower()
             score = sum(1 for kw in keywords if kw in low_t)
+            if not self._is_backup_record(item["text"]):
+                score += 2
             scored.append((score, item))
 
         scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -493,7 +551,7 @@ class CloudflareAIClient:
 
         if archive_records:
             arch_txt = "\n".join(
-                f"[{i+1}] (مصدر: {r.get('source', 'أرشيف')} | تاريخ: {r.get('date', '-')}) {r.get('text', '')[:380]}"
+                f"[{i+1}] (مصدر: {r.get('source', 'أرشيف')} | تاريخ: {r.get('date', '-')}) {r.get('text', '')[:450]}"
                 for i, r in enumerate(archive_records[:6])
             )
         else:
@@ -567,7 +625,7 @@ class CloudflareAIClient:
     ) -> Optional[str]:
         if archive_records:
             arch_block = "\n".join(
-                f"- [{r.get('source', 'أرشيف')}] ({r.get('date', '')}): {r.get('text', '')[:500]}"
+                f"- [{r.get('source', 'أرشيف')}] ({r.get('date', '')}): {r.get('text', '')[:600]}"
                 for r in archive_records[:8]
             )
         else:
@@ -611,10 +669,16 @@ class GeminiResearchClient:
         self.api_key = api_key
         self.model = model
         self.state = state
+        ordered: List[str] = []
+        for candidate in [model] + GEMINI_FALLBACK_MODELS:
+            c = (candidate or "").strip()
+            if c and c not in ordered:
+                ordered.append(c)
+        self.models_to_try = ordered
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_key and self.model)
+        return bool(self.api_key and self.models_to_try)
 
     async def search_external(self, query: str) -> Dict[str, Any]:
         if not self.configured:
@@ -633,68 +697,95 @@ class GeminiResearchClient:
                 "sources": [],
             }
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
         prompt_text = (
             "ابحث بدقة وأجب عن الاستفهام التالي مع ذكر الحقائق والروابط والمصادر الواضحة "
             f"وتجنب التخمين غير المدعوم:\n{query}"
         )
 
-        payload_with_grounding = {
-            "contents": [{"parts": [{"text": prompt_text}]}],
-            "tools": [{"google_search": {}}],
-            "generationConfig": {"temperature": 0.2},
-        }
+        last_status: Optional[int] = None
+        last_error = "تعذر إتمام البحث الخارجي عبر Gemini."
 
         try:
             async with httpx.AsyncClient(timeout=40.0) as client:
-                resp = await client.post(url, json=payload_with_grounding)
-                if resp.status_code in (400, 403) and "google_search" in resp.text.lower():
-                    payload_plain = {
-                        "contents": [{"parts": [{"text": prompt_text}]}],
-                        "generationConfig": {"temperature": 0.2},
-                    }
-                    resp = await client.post(url, json=payload_plain)
+                for model_name in self.models_to_try:
+                    for api_ver in ("v1beta", "v1"):
+                        url = (
+                            f"https://generativelanguage.googleapis.com/{api_ver}/models/"
+                            f"{model_name}:generateContent?key={self.api_key}"
+                        )
+                        payload_with_grounding = {
+                            "contents": [{"parts": [{"text": prompt_text}]}],
+                            "tools": [{"google_search": {}}],
+                            "generationConfig": {"temperature": 0.2},
+                        }
+                        payload_plain = {
+                            "contents": [{"parts": [{"text": prompt_text}]}],
+                            "generationConfig": {"temperature": 0.2},
+                        }
 
-            if resp.status_code != 200:
-                logger.warning("Gemini API status %s: %s", resp.status_code, resp.text[:300])
-                return {
-                    "ok": False,
-                    "error": f"تعذر إتمام البحث الخارجي عبر Gemini (رمز الحالة: {resp.status_code}).",
-                    "text": "",
-                    "sources": [],
-                }
+                        resp = await client.post(url, json=payload_with_grounding)
+                        if resp.status_code in (400, 403) and "google_search" in resp.text.lower():
+                            resp = await client.post(url, json=payload_plain)
 
-            self.state.record_gemini_usage()
-            data = resp.json()
-            candidates = data.get("candidates") or []
-            if not candidates:
-                return {
-                    "ok": False,
-                    "error": "لم يُرجع Gemini نتائج صالحة لهذا الاستفهام.",
-                    "text": "",
-                    "sources": [],
-                }
+                        if resp.status_code == 404:
+                            last_status = 404
+                            logger.warning("Gemini 404 for model=%s api=%s", model_name, api_ver)
+                            continue
 
-            cand = candidates[0]
-            parts = (cand.get("content") or {}).get("parts") or []
-            text_out = "\n".join(
-                p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")
-            ).strip()
+                        if resp.status_code != 200:
+                            last_status = resp.status_code
+                            last_error = f"تعذر إتمام البحث الخارجي عبر Gemini (رمز الحالة: {resp.status_code})."
+                            logger.warning(
+                                "Gemini API status %s on model=%s api=%s: %s",
+                                resp.status_code,
+                                model_name,
+                                api_ver,
+                                resp.text[:300],
+                            )
+                            break
 
-            sources: List[Dict[str, str]] = []
-            grounding_meta = cand.get("groundingMetadata") or {}
-            for chunk in grounding_meta.get("groundingChunks") or []:
-                web_info = (chunk or {}).get("web") or {}
-                uri = (web_info.get("uri") or "").strip()
-                title = (web_info.get("title") or "مصدر ويب").strip()
-                if uri and all(s["url"] != uri for s in sources):
-                    sources.append({"title": title, "url": uri})
+                        self.state.record_gemini_usage()
+                        data = resp.json()
+                        candidates = data.get("candidates") or []
+                        if not candidates:
+                            last_error = "لم يُرجع Gemini نتائج صالحة لهذا الاستفهام."
+                            break
 
+                        cand = candidates[0]
+                        parts = (cand.get("content") or {}).get("parts") or []
+                        text_out = "\n".join(
+                            p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")
+                        ).strip()
+
+                        sources: List[Dict[str, str]] = []
+                        grounding_meta = cand.get("groundingMetadata") or {}
+                        for chunk in grounding_meta.get("groundingChunks") or []:
+                            web_info = (chunk or {}).get("web") or {}
+                            uri = (web_info.get("uri") or "").strip()
+                            title = (web_info.get("title") or "مصدر ويب").strip()
+                            if uri and all(s["url"] != uri for s in sources):
+                                sources.append({"title": title, "url": uri})
+
+                        if text_out:
+                            return {
+                                "ok": True,
+                                "error": "",
+                                "text": text_out,
+                                "sources": sources,
+                            }
+                        last_error = "النص المُرجع من Gemini فارغ."
+                        break
+
+            if last_status == 404:
+                last_error = (
+                    "تعذر إتمام البحث الخارجي عبر Gemini (رمز الحالة: 404). "
+                    "تحقق من GEMINI_MODEL أو صلاحيات المفتاح."
+                )
             return {
-                "ok": bool(text_out),
-                "error": "" if text_out else "النص المُرجع من Gemini فارغ.",
-                "text": text_out,
-                "sources": sources,
+                "ok": False,
+                "error": last_error,
+                "text": "",
+                "sources": [],
             }
         except Exception as exc:
             logger.warning("Gemini search exception: %s", exc)
@@ -721,8 +812,8 @@ def format_free_local_report(query: str, archive_records: List[Dict[str, Any]], 
         dt = rec.get("date", "")
         meta = f" — {src}" + (f" ({dt})" if dt else "")
         txt = (rec.get("text") or "").strip()
-        if len(txt) > 420:
-            txt = txt[:420].rstrip() + "..."
+        if len(txt) > 500:
+            txt = txt[:500].rstrip() + "..."
         lines.append(f"**{idx}.**{meta}\n{txt}\n")
 
     return "\n".join(lines).strip()
@@ -845,6 +936,7 @@ class BotHandlers:
             f"• **Cloudflare Workers AI:** `{q['cf_day_calls']}` طلب — تقدير `{q['cf_day_neurons']}` / `{q['cf_day_limit']}` Neuron اليوم\n"
             f"• **Gemini API اليوم:** `{q['gem_day_calls']}` / `{q['gem_day_limit']}` طلب\n"
             f"• **Gemini API الشهري:** `{q['gem_month_calls']}` / `{q['gem_month_limit']}` طلب\n"
+            f"• **نموذج Gemini:** `{self.gemini.model}`\n"
             f"• **حالة المفاتيح:** Cloudflare `{'مفعّل' if self.cf.configured else 'غير مضبوط'}` | "
             f"Gemini `{'مفعّل' if self.gemini.configured else 'غير مضبوط'}`"
         )
@@ -1125,4 +1217,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-00
