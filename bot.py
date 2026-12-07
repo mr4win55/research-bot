@@ -15,8 +15,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import httpx
 from ddgs import DDGS
-from mistralai import Mistral
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
 
@@ -41,8 +41,6 @@ if ALLOWED_CHAT_ID_RAW:
     except ValueError:
         logger.warning("ALLOWED_CHAT_ID ليس رقماً صحيحاً؛ سيتم تجاهل التقييد الرقمي.")
 
-mistral_client = Mistral(api_key=MISTRAL_API_KEY) if MISTRAL_API_KEY else None
-
 # أرشيف بسيط داخل الذاكرة لآخر الأبحاث لكل محادثة
 RESEARCH_ARCHIVE: dict[int, list[dict[str, Any]]] = {}
 
@@ -55,7 +53,6 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
         self.wfile.write(b"OK - Bot is running")
 
     def log_message(self, format: str, *args: Any) -> None:
-        # تقليل ضجيج طلبات الفحص الدوري
         return
 
 
@@ -73,6 +70,32 @@ def is_authorized(update: Update) -> bool:
     return chat is not None and chat.id == ALLOWED_CHAT_ID
 
 
+async def call_mistral(prompt: str) -> str:
+    if not MISTRAL_API_KEY:
+        raise RuntimeError("المتغير البيئي MISTRAL_API_KEY غير مضبوط.")
+
+    url = "https://api.mistral.ai/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {MISTRAL_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": MISTRAL_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(url, headers=headers, json=payload)
+        response.raise_for_status()
+        data = response.json()
+
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    message = choices[0].get("message") or {}
+    return (message.get("content") or "").strip()
+
+
 def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     with DDGS() as ddgs:
@@ -88,7 +111,7 @@ def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
 
 
 async def generate_search_queries(topic: str) -> list[str]:
-    if not mistral_client:
+    if not MISTRAL_API_KEY:
         return [topic]
 
     prompt = (
@@ -96,14 +119,9 @@ async def generate_search_queries(topic: str) -> list[str]:
         "(باللغة المناسبة للموضوع، دون ترقيم زائد أو شرح). أعد النتيجة كقائمة JSON من نصوص فقط.\n"
         f"الموضوع: {topic}"
     )
-    response = await asyncio.to_thread(
-        mistral_client.chat.complete,
-        model=MISTRAL_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    content = response.choices[0].message.content or ""
-    cleaned = content.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     try:
+        content = await call_mistral(prompt)
+        cleaned = content.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         parsed = json.loads(cleaned)
         if isinstance(parsed, list):
             queries = [str(q).strip() for q in parsed if str(q).strip()]
@@ -115,7 +133,7 @@ async def generate_search_queries(topic: str) -> list[str]:
 
 
 async def synthesize_research(topic: str, sources: list[dict[str, str]]) -> str:
-    if not mistral_client:
+    if not MISTRAL_API_KEY:
         lines = [f"نتائج البحث حول: {topic}\n"]
         for idx, s in enumerate(sources, start=1):
             lines.append(f"{idx}. {s['title']}\n{s['body']}\n{s['href']}\n")
@@ -132,12 +150,8 @@ async def synthesize_research(topic: str, sources: list[dict[str, str]]) -> str:
         f"الموضوع: {topic}\n\n"
         f"المصادر:\n{formatted_sources}"
     )
-    response = await asyncio.to_thread(
-        mistral_client.chat.complete,
-        model=MISTRAL_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    return (response.choices[0].message.content or "تعذر إنشاء التقرير.").strip()
+    text = await call_mistral(prompt)
+    return text or "تعذر إنشاء التقرير."
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -210,7 +224,6 @@ async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_
 
         await status_msg.delete()
 
-        # تقسيم الرسالة إذا تجاوزت حد تيليجرام (4096 حرفاً)
         max_len = 4000
         for i in range(0, len(full_reply), max_len):
             await update.message.reply_text(full_reply[i : i + max_len], disable_web_page_preview=True)
