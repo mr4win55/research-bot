@@ -1,12 +1,12 @@
 import site
 from pathlib import Path
- 
+
 # إضافة حزم البيئة الافتراضية .venv إن وُجدت قبل استيراد المكتبات الخارجية
 _venv_site = Path(__file__).resolve().parent / ".venv" / "lib"
 if _venv_site.exists():
     for _p in _venv_site.glob("python*/site-packages"):
         site.addsitedir(str(_p))
- 
+
 import asyncio
 import json
 import logging
@@ -18,18 +18,18 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
- 
+
 import httpx
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
- 
+
 # إعداد السجلات
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
 logger = logging.getLogger(__name__)
- 
+
 # قراءة المتغيرات البيئية
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "").strip()
@@ -37,8 +37,8 @@ ALLOWED_CHAT_ID_RAW = os.getenv("ALLOWED_CHAT_ID", "").strip()
 ARCHIVE_CHANNEL_ID_RAW = os.getenv("ARCHIVE_CHANNEL_ID", "").strip()
 MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-small-latest").strip()
 PORT = int(os.getenv("PORT", "10000"))
- 
- 
+
+
 def parse_optional_int(raw: str, name: str) -> int | None:
     if not raw:
         return None
@@ -47,46 +47,46 @@ def parse_optional_int(raw: str, name: str) -> int | None:
     except ValueError:
         logger.warning("%s ليس رقماً صحيحاً؛ سيتم تجاهله.", name)
         return None
- 
- 
+
+
 ALLOWED_CHAT_ID: int | None = parse_optional_int(ALLOWED_CHAT_ID_RAW, "ALLOWED_CHAT_ID")
 ARCHIVE_CHANNEL_ID: int | None = parse_optional_int(ARCHIVE_CHANNEL_ID_RAW, "ARCHIVE_CHANNEL_ID")
- 
+
 # أرشيف آخر الأبحاث لكل محادثة
 RESEARCH_ARCHIVE: dict[int, list[dict[str, Any]]] = {}
- 
+
 # تخزين محتوى ملف أرشيف السكرتير المجلوب من القناة الخاصة
 SECRETARY_ARCHIVE_DATA: dict[str, str] = {
     "name": "",
     "content": "",
 }
- 
- 
+
+
 class HealthCheckHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
         self.wfile.write(b"OK - Bot is running")
- 
+
     def log_message(self, format: str, *args: Any) -> None:
         return
- 
- 
+
+
 def start_health_server() -> None:
     server = ThreadingHTTPServer(("0.0.0.0", PORT), HealthCheckHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     logger.info("Health server listening on port %s", PORT)
- 
- 
+
+
 def is_authorized(update: Update) -> bool:
     if ALLOWED_CHAT_ID is None:
         return True
     chat = update.effective_chat
     return chat is not None and chat.id == ALLOWED_CHAT_ID
- 
- 
+
+
 def extract_text_from_sqlite_bytes(raw_bytes: bytes, max_chars: int = 12000) -> str:
     """يستخرج الجداول والصفوف من قاعدة بيانات SQLite بصيغة نصية مقروءة."""
     tmp_path: str | None = None
@@ -94,7 +94,7 @@ def extract_text_from_sqlite_bytes(raw_bytes: bytes, max_chars: int = 12000) -> 
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
             tmp.write(raw_bytes)
             tmp_path = tmp.name
- 
+
         conn = sqlite3.connect(tmp_path)
         cursor = conn.cursor()
         tables = [
@@ -103,15 +103,15 @@ def extract_text_from_sqlite_bytes(raw_bytes: bytes, max_chars: int = 12000) -> 
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
             ).fetchall()
         ]
- 
+
         sections: list[str] = []
         total_len = 0
- 
+
         for table in tables:
             safe_table = table.replace('"', '""')
             cols = [col[1] for col in cursor.execute(f'PRAGMA table_info("{safe_table}");').fetchall()]
             rows = cursor.execute(f'SELECT * FROM "{safe_table}" LIMIT 200;').fetchall()
- 
+
             table_lines = [f"=== جدول: {table} ==="]
             if cols:
                 table_lines.append("الأعمدة: " + " | ".join(str(c) for c in cols))
@@ -121,17 +121,17 @@ def extract_text_from_sqlite_bytes(raw_bytes: bytes, max_chars: int = 12000) -> 
                     for val in r
                 )
                 table_lines.append(f"- {formatted_row}")
- 
+
             block = "\n".join(table_lines)
             if total_len + len(block) > max_chars:
                 remaining = max(0, max_chars - total_len)
                 if remaining > 50:
                     sections.append(block[:remaining] + "\n...[تم الاقتطاع لضبط الحجم]")
                 break
- 
+
             sections.append(block)
             total_len += len(block) + 2
- 
+
         conn.close()
         return "\n\n".join(sections).strip()
     finally:
@@ -140,8 +140,8 @@ def extract_text_from_sqlite_bytes(raw_bytes: bytes, max_chars: int = 12000) -> 
                 os.remove(tmp_path)
             except OSError:
                 pass
- 
- 
+
+
 def parse_archive_bytes(file_name: str, raw_bytes: bytes) -> str:
     is_sqlite = raw_bytes.startswith(b"SQLite format 3") or file_name.lower().endswith(
         (".db", ".sqlite", ".sqlite3")
@@ -149,12 +149,12 @@ def parse_archive_bytes(file_name: str, raw_bytes: bytes) -> str:
     if is_sqlite:
         return extract_text_from_sqlite_bytes(raw_bytes, max_chars=12000)
     return raw_bytes.decode("utf-8", errors="replace").strip()[:12000]
- 
- 
+
+
 async def call_mistral(prompt: str) -> str:
     if not MISTRAL_API_KEY:
         raise RuntimeError("المتغير البيئي MISTRAL_API_KEY غير مضبوط.")
- 
+
     url = "https://api.mistral.ai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {MISTRAL_API_KEY}",
@@ -164,25 +164,25 @@ async def call_mistral(prompt: str) -> str:
         "model": MISTRAL_MODEL,
         "messages": [{"role": "user", "content": prompt}],
     }
- 
+
     async with httpx.AsyncClient(timeout=90.0) as client:
         response = await client.post(url, headers=headers, json=payload)
         response.raise_for_status()
         data = response.json()
- 
+
     choices = data.get("choices") or []
     if not choices:
         return ""
     message = choices[0].get("message") or {}
     return (message.get("content") or "").strip()
- 
- 
+
+
 async def handle_channel_archive_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """يلتقط ملف أو رسالة أرشيف السكرتير المرسلة في القناة الخاصة."""
     msg = update.channel_post or update.edited_channel_post
     if not msg or ARCHIVE_CHANNEL_ID is None or msg.chat.id != ARCHIVE_CHANNEL_ID:
         return
- 
+
     if msg.document:
         doc = msg.document
         file_name = doc.file_name or "secretary_archive.db"
@@ -200,8 +200,8 @@ async def handle_channel_archive_update(update: Update, context: ContextTypes.DE
         SECRETARY_ARCHIVE_DATA["name"] = "channel_note"
         SECRETARY_ARCHIVE_DATA["content"] = msg.text.strip()[:12000]
         logger.info("تم تحديث نص أرشيف السكرتير من القناة.")
- 
- 
+
+
 def _fallback_html_search(query: str, max_results: int = 6) -> list[dict[str, str]]:
     """بحث احتياطي خفيف عبر DuckDuckGo HTML بدون الاعتماد على lxml.etree."""
     results: list[dict[str, str]] = []
@@ -212,7 +212,7 @@ def _fallback_html_search(query: str, max_results: int = 6) -> list[dict[str, st
             resp = client.get(url)
             resp.raise_for_status()
             html = resp.text
- 
+
         links = re.findall(
             r'<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
             html,
@@ -223,55 +223,40 @@ def _fallback_html_search(query: str, max_results: int = 6) -> list[dict[str, st
             html,
             flags=re.DOTALL | re.IGNORECASE,
         )
- 
+
         for idx, (href, raw_title) in enumerate(links[:max_results]):
             clean_href = urllib.parse.unquote(href)
             if "uddg=" in clean_href:
                 parsed_qs = urllib.parse.parse_qs(urllib.parse.urlparse(clean_href).query)
                 if "uddg" in parsed_qs:
                     clean_href = parsed_qs["uddg"][0]
- 
+
             title = re.sub(r"<[^>]+>", "", raw_title).strip()
             snip_raw = ""
             if idx < len(snippets):
                 snip_raw = snippets[idx][0] or snippets[idx][1] or ""
             body = re.sub(r"<[^>]+>", "", snip_raw).strip()
- 
+
             if clean_href and title:
                 results.append({"title": title, "href": clean_href, "body": body})
     except Exception as exc:
         logger.warning("Fallback search failed for '%s': %s", query, exc)
     return results
- 
- 
+
+
 def search_duckduckgo(query: str, max_results: int = 6) -> list[dict[str, str]]:
+    # بدون ddgs / lxml نهائياً: بحث HTTP مباشر
     try:
-        from ddgs import DDGS
- 
-        results: list[dict[str, str]] = []
-        with DDGS() as ddgs:
-            for item in ddgs.text(query, max_results=max_results):
-                results.append(
-                    {
-                        "title": item.get("title", ""),
-                        "href": item.get("href", ""),
-                        "body": item.get("body", ""),
-                    }
-                )
-        if results:
-            return results
-    except ImportError as exc:
-        logger.warning("DDGS import/lxml issue (%s); using HTTP fallback search.", exc)
-    except Exception as exc:
-        logger.warning("DDGS search error (%s); using HTTP fallback search.", exc)
- 
-    return _fallback_html_search(query, max_results=max_results)
- 
- 
+        return _fallback_html_search(query, max_results=max_results)
+    except BaseException as exc:  # noqa: BLE001
+        logger.warning("Search failed for '%s': %s", query, exc)
+        return []
+
+
 async def generate_search_queries(request_text: str, archive_text: str) -> list[str]:
     if not MISTRAL_API_KEY:
         return [request_text]
- 
+
     archive_section = (
         f"معلومات من ملف أرشيف السكرتير:\n{archive_text[:4000]}\n\n"
         if archive_text
@@ -295,8 +280,8 @@ async def generate_search_queries(request_text: str, archive_text: str) -> list[
     except Exception:
         pass
     return [request_text]
- 
- 
+
+
 async def synthesize_organized_response(
     request_text: str,
     archive_text: str,
@@ -307,7 +292,7 @@ async def synthesize_organized_response(
         for idx, s in enumerate(sources, start=1):
             lines.append(f"{idx}. {s['title']}\n{s['body']}\n{s['href']}\n")
         return "\n".join(lines)
- 
+
     formatted_sources = "\n".join(
         f"- [{i}] العنوان: {s['title']} | الرابط: {s['href']} | الملخص: {s['body']}"
         for i, s in enumerate(sources, start=1)
@@ -328,8 +313,8 @@ async def synthesize_organized_response(
     )
     text = await call_mistral(prompt)
     return text or "تعذر إنشاء التقرير المنظّم."
- 
- 
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_authorized(update) or not update.message:
         return
@@ -346,8 +331,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         "/archive - عرض آخر الأبحاث المحفوظة\n"
         "/secretary - عرض حالة ملف أرشيف السكرتير المحمّل"
     )
- 
- 
+
+
 async def secretary_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_authorized(update) or not update.message:
         return
@@ -363,8 +348,8 @@ async def secretary_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         f"الطول المحفوظ: {len(SECRETARY_ARCHIVE_DATA['content'])} حرف\n\n"
         f"مقتطف:\n{preview}"
     )
- 
- 
+
+
 async def archive_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_authorized(update) or not update.message or not update.effective_chat:
         return
@@ -373,28 +358,28 @@ async def archive_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not items:
         await update.message.reply_text("لا توجد أبحاث محفوظة في الأرشيف بعد.")
         return
- 
+
     lines = ["📚 آخر الأبحاث المحفوظة:\n"]
     for idx, entry in enumerate(reversed(items[-5:]), start=1):
         lines.append(f"{idx}. {entry['topic']} ({len(entry['sources'])} مصادر)")
     await update.message.reply_text("\n".join(lines))
- 
- 
+
+
 async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_authorized(update) or not update.message or not update.message.text or not update.effective_chat:
         return
- 
+
     request_text = update.message.text.strip()
     if not request_text:
         return
- 
+
     archive_text = SECRETARY_ARCHIVE_DATA.get("content", "")
     status_msg = await update.message.reply_text("📁 جاري دمج أرشيف السكرتير وتجهيز استعلامات البحث...")
- 
+
     try:
         queries = await generate_search_queries(request_text, archive_text)
         await status_msg.edit_text(f"🌐 جاري البحث في الويب ({len(queries)} استعلامات)...")
- 
+
         all_results: list[dict[str, str]] = []
         seen_urls: set[str] = set()
         for q in queries:
@@ -404,53 +389,52 @@ async def handle_research_message(update: Update, context: ContextTypes.DEFAULT_
                 if url and url not in seen_urls:
                     seen_urls.add(url)
                     all_results.append(item)
- 
+
         if not all_results:
             await status_msg.edit_text("لم أجد نتائج بحث كافية لهذا الطلب. جرّب صياغة أخرى.")
             return
- 
+
         await status_msg.edit_text("🗂️ جاري ترتيب النتائج وصياغة الإجابة حسب طلبك...")
         organized_reply = await synthesize_organized_response(request_text, archive_text, all_results[:8])
- 
+
         sources_text = "\n".join(
             f"[{i}] {s['title']} - {s['href']}"
             for i, s in enumerate(all_results[:8], start=1)
         )
         full_reply = f"{organized_reply}\n\n🔗 المصادر:\n{sources_text}"
- 
+
         chat_id = update.effective_chat.id
         RESEARCH_ARCHIVE.setdefault(chat_id, []).append(
             {"topic": request_text, "sources": all_results[:8]}
         )
- 
+
         await status_msg.delete()
- 
+
         max_len = 4000
         for i in range(0, len(full_reply), max_len):
             await update.message.reply_text(full_reply[i : i + max_len], disable_web_page_preview=True)
- 
+
     except Exception as exc:
         logger.exception("Error while processing organized research request: %s", exc)
         await status_msg.edit_text(f"⚠️ حدث خطأ أثناء المعالجة: {exc}")
- 
- 
+
+
 def main() -> None:
     if not TELEGRAM_BOT_TOKEN:
         raise RuntimeError("المتغير البيئي TELEGRAM_BOT_TOKEN غير مضبوط.")
- 
+
     start_health_server()
- 
+
     app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("secretary", secretary_command))
     app.add_handler(CommandHandler("archive", archive_command))
     app.add_handler(MessageHandler(filters.ChatType.CHANNEL, handle_channel_archive_update))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_research_message))
- 
+
     logger.info("Bot is running...")
     app.run_polling(drop_pending_updates=True)
- 
- 
+
+
 if __name__ == "__main__":
     main()
- 
