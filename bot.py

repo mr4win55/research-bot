@@ -1,8 +1,10 @@
 import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import os
 import sqlite3
+import threading
 
 from ddgs import DDGS
 from mistralai.client import Mistral
@@ -22,6 +24,25 @@ ALLOWED_CHAT_ID = int(os.environ["ALLOWED_CHAT_ID"])
 ARCHIVE_DB_PATH = os.environ.get("ARCHIVE_DB_PATH", "")  # اختياري: مسار قاعدة بيانات الأرشيف
 
 mistral_client = Mistral(api_key=MISTRAL_API_KEY)
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server() -> None:
+    port = int(os.environ.get("PORT", "10000"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    logger.info("Health server listening on port %s", port)
 
 
 def is_authorized(update: Update) -> bool:
@@ -238,6 +259,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 def main() -> None:
+    start_health_server()
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("archive", archive_cmd))
