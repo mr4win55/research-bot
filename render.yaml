@@ -39,45 +39,46 @@ services:
       - key: CF_DAILY_NEURON_LIMIT
         value: "10000"
 
-  # ---------- البيئة التجريبية (staging) ----------
-  # نفس الكود ونفس أمر التشغيل، لكن بتوكن بوت تجريبي وحصص منخفضة
-  # ومحادثة واحدة مسموحة، حتى لا تستهلك حصة الإنتاج ولا تكتب في بياناته.
-  - type: web
-    name: research-bot-staging
-    runtime: python
-    plan: free
-    # لإبقاء staging على فرع منفصل، أزل التعليق واضبط اسم الفرع:
-    # branch: staging
-    buildCommand: pip install -r requirements.txt
-    startCommand: python bot.py
-    healthCheckPath: /
-    autoDeploy: true
-    envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.3"
-      # توكن بوت تجريبي من BotFather — مختلف عن توكن الإنتاج إلزامياً
-      - key: TELEGRAM_BOT_TOKEN
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: CLOUDFLARE_ACCOUNT_ID
-        sync: false
-      - key: CLOUDFLARE_AI_TOKEN
-        sync: false
-      # قصر الاستخدام على محادثتك التجريبية فقط
-      - key: ALLOWED_CHAT_ID
-        sync: false
-      # قناة أرشيف تجريبية منفصلة (أو اتركها فارغة)
-      - key: ARCHIVE_CHANNEL_ID
-        sync: false
-      - key: USE_CF_FORMAT
-        value: "1"
-      # حصص صغيرة كي لا تستهلك رصيد الإنتاج
-      - key: ARCHIVE_SCAN_LIMIT
-        value: "1000"
-      - key: GEMINI_DAILY_REQ_LIMIT
-        value: "50"
-      - key: GEMINI_MONTHLY_REQ_LIMIT
-        value: "500"
-      - key: CF_DAILY_NEURON_LIMIT
-        value: "1000"
+
+#   # ---------- البيئة التجريبية (staging) ----------
+#   # نفس الكود ونفس أمر التشغيل، لكن بتوكن بوت تجريبي وحصص منخفضة
+#   # ومحادثة واحدة مسموحة، حتى لا تستهلك حصة الإنتاج ولا تكتب في بياناته.
+#   - type: web
+#     name: research-bot-staging
+#     runtime: python
+#     plan: free
+#     # لإبقاء staging على فرع منفصل، أزل التعليق واضبط اسم الفرع:
+#     # branch: staging
+#     buildCommand: pip install -r requirements.txt
+#     startCommand: python bot.py
+#     healthCheckPath: /
+#     autoDeploy: true
+#     envVars:
+#       - key: PYTHON_VERSION
+#         value: "3.12.3"
+#       # توكن بوت تجريبي من BotFather — مختلف عن توكن الإنتاج إلزامياً
+#       - key: TELEGRAM_BOT_TOKEN
+#         sync: false
+#       - key: GEMINI_API_KEY
+#         sync: false
+#       - key: CLOUDFLARE_ACCOUNT_ID
+#         sync: false
+#       - key: CLOUDFLARE_AI_TOKEN
+#         sync: false
+#       # قصر الاستخدام على محادثتك التجريبية فقط
+#       - key: ALLOWED_CHAT_ID
+#         sync: false
+#       # قناة أرشيف تجريبية منفصلة (أو اتركها فارغة)
+#       - key: ARCHIVE_CHANNEL_ID
+#         sync: false
+#       - key: USE_CF_FORMAT
+#         value: "1"
+#       # حصص صغيرة كي لا تستهلك رصيد الإنتاج
+#       - key: ARCHIVE_SCAN_LIMIT
+#         value: "1000"
+#       - key: GEMINI_DAILY_REQ_LIMIT
+#         value: "50"
+#       - key: GEMINI_MONTHLY_REQ_LIMIT
+#         value: "500"
+#       - key: CF_DAILY_NEURON_LIMIT
+#         value: "1000"
