@@ -355,9 +355,14 @@ class ArchiveReader:
             return out
         try:
             tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            has_ai_records = "ai_records" in tables
+
             for tbl in tables:
                 if tbl.startswith("sqlite_") or tbl in STATE_TABLES:
                     continue
+                if has_ai_records and tbl == "messages":
+                    continue
+
                 body_cols, label_cols = [], []
                 date_col = src_col = None
                 for c in conn.execute(f'PRAGMA table_info("{tbl}")').fetchall():
@@ -710,4 +715,444 @@ class CloudflareAIClient:
     ) -> Optional[str]:
         if not (self.configured and (USE_CF_FORMAT or force_run)):
             return None
-        ext_txt = (ext or {}).get("
+        ext_txt = (ext or {}).get("text") or "لا توجد نتائج بحث خارجي."
+        sources = (ext or {}).get("sources") or []
+        src_lines = "\n".join(
+            f"- {s.get('title','مصدر')}: {s.get('url','')}" for s in sources[:8] if s.get("url")
+        ) or "لا توجد روابط خارجية."
+        prompt = (
+            f"الاستعلام: {query}\n\n"
+            f"معطيات الأرشيف المحلي:\n{archive_bundle[:2800]}\n\n"
+            f"نتائج البحث الخارجي:\n{ext_txt[:1500]}\n\n"
+            f"المصادر والروابط المتاحة:\n{src_lines}\n\n"
+            "قدّم قراءة تنفيذية وإحصائية وتحليلية مختصرة ومنظمة بناءً على هذه المعطيات فقط دون اختلاق أي رقم أو رابط."
+        )
+        messages = [
+            {"role": "system", "content": EXECUTIVE_ANALYST_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ]
+        est_neurons = max(120, len(prompt) // 4 + 250)
+        if not self.state.can_use_cloudflare(est_neurons):
+            return None
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+        async with httpx.AsyncClient(timeout=35) as client:
+            for m in self.models:
+                url = f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}/ai/run/{m}"
+                try:
+                    r = await client.post(url, headers=headers, json={"messages": messages, "max_tokens": 900})
+                    if r.status_code != 200:
+                        continue
+                    res = (r.json() or {}).get("result") or {}
+                    txt = (res.get("response") or "").strip()
+                    if not txt and isinstance(res.get("choices"), list) and res["choices"]:
+                        msg = res["choices"][0].get("message") or {}
+                        txt = (msg.get("content") or "").strip()
+                    if txt:
+                        self.state.record_cloudflare_usage(est_neurons)
+                        return txt
+                except Exception as exc:
+                    logger.warning("CF model %s failed: %s", m, exc)
+        return None
+
+
+# ======================= Gemini (البحث الخارجي والتحليل المتقدم) =======================
+class GeminiClient:
+    def __init__(self, api_key: str, model: str, state: StateManager):
+        self.api_key, self.model, self.state = api_key, model, state
+        self.models = list(dict.fromkeys(m for m in [model] + GEMINI_FALLBACK_MODELS if m))
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key and self.models)
+
+    async def _call_gemini(
+        self,
+        prompt: str,
+        use_search: bool = False,
+        temperature: float = 0.2,
+    ) -> Tuple[Optional[str], List[Dict[str, str]], str]:
+        if not self.configured:
+            return None, [], "مفتاح Gemini غير مضبوط."
+        if not self.state.can_use_gemini():
+            return None, [], "تم بلوغ الحد اليومي أو الشهري المسموح لطلبات Gemini."
+
+        last_err = "تعذر الحصول على استجابة من Gemini."
+        async with httpx.AsyncClient(timeout=45) as client:
+            for m in self.models:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+                payload: Dict[str, Any] = {
+                    "systemInstruction": {"parts": [{"text": EXECUTIVE_ANALYST_SYSTEM_PROMPT}]},
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": temperature, "maxOutputTokens": 1400},
+                }
+                if use_search:
+                    payload["tools"] = [{"google_search": {}}]
+                try:
+                    resp = await client.post(url, params={"key": self.api_key}, json=payload)
+                    if resp.status_code != 200:
+                        last_err = f"خطأ من Gemini ({resp.status_code})."
+                        continue
+                    data = resp.json() or {}
+                    cands = data.get("candidates") or []
+                    if not cands:
+                        continue
+                    cand = cands[0]
+                    parts = ((cand.get("content") or {}).get("parts")) or []
+                    text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
+                    sources: List[Dict[str, str]] = []
+                    chunks = ((cand.get("groundingMetadata") or {}).get("groundingChunks")) or []
+                    seen_u = set()
+                    for ch in chunks:
+                        web = (ch or {}).get("web") or {}
+                        uri = (web.get("uri") or "").strip()
+                        title = (web.get("title") or "مصدر ويب").strip()
+                        if uri and uri not in seen_u:
+                            seen_u.add(uri)
+                            sources.append({"title": title, "url": uri})
+                    if text:
+                        self.state.record_gemini_usage()
+                        return text, sources, ""
+                except Exception as exc:
+                    last_err = f"تعذر الاتصال بـ Gemini: {exc}"
+                    logger.warning("Gemini model %s error: %s", m, exc)
+        return None, [], last_err
+
+    async def search_external(self, query: str) -> Dict[str, Any]:
+        qkey = f"ext:{norm(query)}"
+        cached = self.state.get_ext_cache(qkey)
+        if cached:
+            return cached
+        prompt = (
+            f"ابحث بدقة في الويب عن الاستعلام التالي وقدّم تقريراً موثقاً باللغة العربية:\n{query}\n\n"
+            "التزم بنقل الحقائق والأرقام والتواريخ والروابط كما وردت في المصادر فقط، ووضّح إن كانت بعض التفاصيل غير مؤكدة."
+        )
+        text, sources, err = await self._call_gemini(prompt, use_search=True, temperature=0.2)
+        if not text:
+            return {"ok": False, "error": err, "text": "", "sources": []}
+        self.state.save_ext_cache(qkey, text, sources)
+        return {"ok": True, "error": "", "text": text, "sources": sources}
+
+    async def analyze_archive_and_web(
+        self,
+        query: str,
+        archive_bundle: str,
+        ext: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Optional[str], str]:
+        ext_txt = (ext or {}).get("text") or "لا يوجد بحث خارجي مرفق."
+        sources = (ext or {}).get("sources") or []
+        src_lines = "\n".join(
+            f"- {s.get('title','مصدر')}: {s.get('url','')}" for s in sources[:10] if s.get("url")
+        ) or "لا توجد روابط خارجية."
+        akey = f"ana:{norm(query)}:{hash(archive_bundle)}:{hash(ext_txt)}"
+        cached = self.state.get_analysis_cache(akey)
+        if cached:
+            return cached, ""
+
+        prompt = (
+            f"سؤال المستخدم:\n{query}\n\n"
+            f"معطيات الأرشيف المحلي:\n{archive_bundle}\n\n"
+            f"نتائج البحث الخارجي:\n{ext_txt}\n\n"
+            f"المصادر والروابط المتاحة:\n{src_lines}\n\n"
+            "أجب بأسلوب السكرتير التنفيذي والإحصائي والمحلل معاً:\n"
+            "- ابدأ بملخص تنفيذي واضح ومباشر.\n"
+            "- اذكر الأرقام والعدّادات والتكرارات والفروق الزمنية الدقيقة المستخلصة من المعطيات فقط.\n"
+            "- اربط بين المعطيات واذكر الأنماط أو الملاحظات البارزة والنواقص إن وُجدت.\n"
+            "- لا تضف أي معلومة أو رقم أو رابط غير موجود في المعطيات أعلاه."
+        )
+        text, _, err = await self._call_gemini(prompt, use_search=False, temperature=0.2)
+        if text:
+            self.state.save_analysis_cache(akey, text)
+            return text, ""
+        return None, err
+
+
+def render_ext(ext: Dict[str, Any]) -> str:
+    if not ext.get("ok"):
+        return "🌐 **ثانياً — البحث الخارجي:** تعذر إتمام البحث الخارجي (" + esc(ext.get("error") or "غير متاح") + ")."
+    out = ["🌐 **ثانياً — البحث الخارجي:**", esc((ext.get("text") or "")[:2600])]
+    srcs = ext.get("sources") or []
+    if srcs:
+        out.append("\n🔗 **المصادر:**")
+        for s in srcs[:6]:
+            out.append(f"• [{esc(s.get('title','مصدر'))}]({s.get('url','')})")
+    return "\n".join(out)
+
+
+def render_analysis(analysis_text: str) -> str:
+    return "🧠 **ثالثاً — القراءة التنفيذية والإحصائية والتحليلية:**\n" + esc((analysis_text or "")[:3200])
+
+
+# ======================= البوت =======================
+class ResearchBot:
+    def __init__(self):
+        self.state = StateManager(STATE_DB_PATH)
+        self.archive = ArchiveReader(ARCHIVE_DB_PATH, ARCHIVE_TXT_PATH)
+        self.cf = CloudflareAIClient(CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_AI_TOKEN, CLOUDFLARE_AI_MODEL, self.state)
+        self.gemini = GeminiClient(GEMINI_API_KEY, GEMINI_MODEL, self.state)
+
+    @staticmethod
+    def allowed(u: Optional[Update]) -> bool:
+        if not ALLOWED_CHAT_IDS:
+            return True
+        c = u.effective_chat if u else None
+        return bool(c and c.id in ALLOWED_CHAT_IDS)
+
+    @staticmethod
+    async def reply_chunks(u: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+        chat_id = u.effective_chat.id
+        for chunk in split_telegram_message(text):
+            try:
+                await ctx.bot.send_message(
+                    chat_id=chat_id,
+                    text=chunk,
+                    parse_mode=ParseMode.MARKDOWN,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                await ctx.bot.send_message(
+                    chat_id=chat_id,
+                    text=chunk,
+                    disable_web_page_preview=True,
+                )
+
+    async def start(self, u: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.allowed(u):
+            return
+        await self.reply_chunks(
+            u,
+            ctx,
+            "أهلاً بك في **المساعد البحثي والتحليلي** 🤖\n\n"
+            "• أرسل أي سؤال للبحث في **الأرشيف** أولاً مع قراءة تنفيذية وإحصائية وتحليلية عند الحاجة.\n"
+            "• ابدأ سؤالك بـ `بحث ويب:` أو `/web` لإجبار البحث الخارجي في الويب.\n"
+            "• أرسل ملف `.db` أو `.txt` إلى قناة الأرشيف لاستيراده تلقائياً.\n"
+            "• الأوامر: `/diag` ، `/quota` ، `/web <سؤال>`",
+        )
+
+    async def diag(self, u: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.allowed(u):
+            return
+        await self.reply_chunks(u, ctx, self.archive.diagnose())
+
+    async def quota(self, u: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.allowed(u):
+            return
+        q = self.state.get_quota_summary()
+        await self.reply_chunks(
+            u,
+            ctx,
+            f"📈 **حالة الحصص والاستخدام ({q['day']})**\n"
+            f"• Cloudflare: {q['cf_calls']} طلب | ~{q['cf_neurons']}/{CF_DAILY_NEURON_LIMIT} neuron اليوم\n"
+            f"• Gemini: {q['gem_day']}/{GEMINI_DAILY_REQ_LIMIT} اليوم | {q['gem_month']}/{GEMINI_MONTHLY_REQ_LIMIT} في {q['month']}\n"
+            f"• مزود البحث والتحليل: {'مفعّل' if self.gemini.configured else 'غير مضبوط'} | "
+            f"Cloudflare: {'مفعّل' if self.cf.configured else 'غير مضبوط'}",
+        )
+
+    async def web_cmd(self, u: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.allowed(u):
+            return
+        q = " ".join(ctx.args or []).strip()
+        if not q:
+            await self.reply_chunks(u, ctx, "اكتب السؤال بعد الأمر، مثال: `/web أسعار الذهب اليوم`")
+            return
+        await self._run_pipeline(u, ctx, q, force_web=True)
+
+    async def _run_pipeline(
+        self,
+        u: Update,
+        ctx: ContextTypes.DEFAULT_TYPE,
+        query: str,
+        force_web: bool = False,
+    ) -> None:
+        chat_id = u.effective_chat.id
+        try:
+            await ctx.bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+        except Exception:
+            pass
+
+        res = self.archive.search(query)
+        arch_txt, found = render_archive(res, query)
+        bundle_txt = build_context_bundle_text(res)
+        wants_ai = bool(res.get("wants_ai"))
+
+        if force_web:
+            ext = await self.gemini.search_external(query)
+            parts = [arch_txt, render_ext(ext)]
+            analysis, err = await self.gemini.analyze_archive_and_web(query, bundle_txt, ext)
+            if analysis:
+                parts.append(render_analysis(analysis))
+            else:
+                cf_txt = await self.cf.synthesize(query, bundle_txt, ext, force_run=True)
+                if cf_txt:
+                    parts.append("🧩 **قراءة إضافية (Cloudflare):**\n" + esc(cf_txt[:2500]))
+                elif err:
+                    parts.append("⚠️ **ملاحظة التحليل:** " + esc(err))
+            await self.reply_chunks(u, ctx, "\n\n".join(parts))
+            return
+
+        if found:
+            parts = [arch_txt]
+            if wants_ai and self.gemini.configured:
+                analysis, err = await self.gemini.analyze_archive_and_web(query, bundle_txt, None)
+                if analysis:
+                    parts.append(render_analysis(analysis))
+                elif err:
+                    parts.append("⚠️ **ملاحظة التحليل:** " + esc(err))
+            elif self.cf.configured and USE_CF_FORMAT:
+                cf_txt = await self.cf.synthesize(query, bundle_txt, None, force_run=False)
+                if cf_txt:
+                    parts.append("🧩 **تنسيق وتلخيص (Cloudflare):**\n" + esc(cf_txt[:2200]))
+            await self.reply_chunks(u, ctx, "\n\n".join(parts))
+            return
+
+        if not self.gemini.configured:
+            await self.reply_chunks(
+                u,
+                ctx,
+                arch_txt + "\n\n🌐 **البحث الخارجي غير مفعّل** (اضبط `GEMINI_API_KEY`).",
+            )
+            return
+
+        token = uuid.uuid4().hex[:12]
+        self.state.save_pending(token, chat_id, query)
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🌐 بحث في الويب", callback_data=f"web:{token}"),
+            InlineKeyboardButton("✖️ إلغاء", callback_data=f"cancel:{token}"),
+        ]])
+        await ctx.bot.send_message(
+            chat_id=chat_id,
+            text=arch_txt + "\n\nلم أجد نتيجة كافية في الأرشيف. هل تريد البحث في الويب؟",
+            reply_markup=kb,
+            parse_mode=ParseMode.MARKDOWN,
+        )
+
+    async def on_callback(self, u: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        q = u.callback_query
+        if not q or not self.allowed(u):
+            return
+        await q.answer()
+        data = q.data or ""
+        if ":" not in data:
+            return
+        action, token = data.split(":", 1)
+        chat_id = u.effective_chat.id
+        query = self.state.pop_pending(token, chat_id)
+        try:
+            await q.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        if action == "cancel":
+            await ctx.bot.send_message(chat_id=chat_id, text="تم الإلغاء.")
+            return
+        if action != "web":
+            return
+        if not query:
+            await ctx.bot.send_message(chat_id=chat_id, text="انتهت صلاحية الطلب، أرسل سؤالك مجدداً.")
+            return
+        await self._run_pipeline(u, ctx, query, force_web=True)
+
+    async def on_message(self, u: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.allowed(u) or not u.message:
+            return
+        msg = u.message
+        if ARCHIVE_CHANNEL_ID and msg.chat_id == ARCHIVE_CHANNEL_ID:
+            if msg.document:
+                await self._handle_doc(u, ctx, msg.document, silent=True)
+                return
+            body = (msg.text or msg.caption or "").strip()
+            if body and BACKUP_MARK not in norm(body):
+                dt = msg.date.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M") if msg.date else ""
+                src = msg.chat.title or str(msg.chat_id)
+                self.archive.ingest_channel_message(src, msg.message_id, dt, body)
+            return
+
+        if msg.document:
+            await self._handle_doc(u, ctx, msg.document, silent=False)
+            return
+
+        raw = (msg.text or msg.caption or "").strip()
+        if not raw:
+            return
+        force_web, clean_q = parse_force_search_query(raw)
+        if not clean_q:
+            await self.reply_chunks(u, ctx, "اكتب سؤالك بعد عبارة البحث.")
+            return
+        await self._run_pipeline(u, ctx, clean_q, force_web=force_web)
+
+    async def _handle_doc(self, u: Update, ctx: ContextTypes.DEFAULT_TYPE, doc: Any, silent: bool) -> None:
+        name = doc.file_name or "upload.bin"
+        if not name.lower().endswith(IMPORT_EXT):
+            if not silent:
+                await self.reply_chunks(u, ctx, "الصيغ المدعومة للاستيراد: `.db` ، `.sqlite` ، `.txt`")
+            return
+        if doc.file_size and doc.file_size > MAX_DOWNLOAD:
+            if not silent:
+                await self.reply_chunks(u, ctx, "حجم الملف أكبر من الحد المسموح (19MB).")
+            return
+        os.makedirs(IMPORT_DIR, exist_ok=True)
+        tmp = os.path.join(IMPORT_DIR, f"tmp_{uuid.uuid4().hex}_{os.path.basename(name)}")
+        try:
+            tg_file = await ctx.bot.get_file(doc.file_id)
+            await tg_file.download_to_drive(custom_path=tmp)
+            status = self.archive.import_file(tmp, name)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except Exception:
+                    pass
+        if silent:
+            return
+        msgs = {
+            "db": f"✅ تم استيراد قاعدة الأرشيف `{esc(name)}` بنجاح.",
+            "txt": f"✅ تم استيراد ملف الأرشيف النصي `{esc(name)}` بنجاح.",
+            "invalid": "❌ الملف ليس قاعدة بيانات SQLite صالحة.",
+            "skip": "تم تجاهل الملف.",
+        }
+        await self.reply_chunks(u, ctx, msgs.get(status, "تمت المعالجة."))
+
+
+def _start_health_server() -> None:
+    port_raw = os.getenv("PORT", "").strip()
+    if not port_raw.isdigit():
+        return
+    port = int(port_raw)
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"OK")
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    def _serve() -> None:
+        try:
+            httpd = HTTPServer(("0.0.0.0", port), _Handler)
+            httpd.serve_forever()
+        except Exception as exc:
+            logger.warning("health server failed: %s", exc)
+
+    threading.Thread(target=_serve, daemon=True).start()
+
+
+def main() -> None:
+    if not TELEGRAM_BOT_TOKEN:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is required")
+    _start_health_server()
+    bot = ResearchBot()
+    app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    app.add_handler(CommandHandler("start", bot.start))
+    app.add_handler(CommandHandler("help", bot.start))
+    app.add_handler(CommandHandler("diag", bot.diag))
+    app.add_handler(CommandHandler("quota", bot.quota))
+    app.add_handler(CommandHandler("web", bot.web_cmd))
+    app.add_handler(CallbackQueryHandler(bot.on_callback))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, bot.on_message))
+    logger.info("research_bot_v2 started")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()
