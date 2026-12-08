@@ -1,0 +1,184 @@
+"""إعدادات البوت المقروءة من متغيرات البيئة.
+
+أسماء المتغيرات بقيت كما هي تماماً حتى لا يتغيّر إعداد الاستضافة الحالي.
+لا يُطبع أي مفتاح أو توكن في أي سجل: القيم الحساسة تُقرأ هنا فقط وتُمرَّر
+إلى العملاء، ولا تظهر في ``repr`` الخاص بكائن الإعدادات.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field, replace
+from typing import FrozenSet, Mapping, Optional, Tuple
+
+IMPORT_EXT: Tuple[str, ...] = (".db", ".sqlite", ".sqlite3", ".txt")
+MAX_DOWNLOAD = 19 * 1024 * 1024  # حد تيليجرام لتنزيل الملفات = 20MB
+
+
+def _text(env: Mapping[str, str], name: str, default: str = "") -> str:
+    """يقرأ نصاً من البيئة بعد إزالة الفراغات."""
+    return (env.get(name) or default).strip()
+
+
+def _number(env: Mapping[str, str], name: str, default: int) -> int:
+    """يقرأ عدداً صحيحاً، ويعيد الافتراضي عند أي قيمة غير صالحة."""
+    raw = (env.get(name) or "").strip()
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def _flag(env: Mapping[str, str], name: str, default: bool) -> bool:
+    """يقرأ مفتاح تشغيل/إيقاف بصيغة ``1`` أو ``0``."""
+    raw = (env.get(name) or "").strip()
+    if raw == "":
+        return default
+    return raw == "1"
+
+
+def _items(env: Mapping[str, str], name: str, default: str) -> Tuple[str, ...]:
+    """يقرأ قائمة مفصولة بفواصل ويحذف الفراغات والتكرار."""
+    raw = (env.get(name) or default).strip()
+    seen: list[str] = []
+    for part in raw.split(","):
+        item = part.strip()
+        if item and item not in seen:
+            seen.append(item)
+    return tuple(seen)
+
+
+def _chat_ids(env: Mapping[str, str], name: str) -> FrozenSet[int]:
+    """يقرأ معرّفات محادثات مسموحة (أرقام فقط، مع دعم القيم السالبة)."""
+    out = set()
+    for part in (env.get(name) or "").split(","):
+        value = part.strip()
+        if value.lstrip("-").isdigit():
+            out.add(int(value))
+    return frozenset(out)
+
+
+def _optional_id(env: Mapping[str, str], name: str) -> Optional[int]:
+    """يقرأ معرّف قناة اختيارياً."""
+    value = (env.get(name) or "").strip()
+    return int(value) if value.lstrip("-").isdigit() else None
+
+
+@dataclass(frozen=True)
+class Settings:
+    """كل ما يحتاجه البوت من إعدادات، بقيم افتراضية آمنة.
+
+    المفاتيح الحساسة مخفية من ``repr`` حتى لا تتسرب في السجلات عند طباعة
+    كائن الإعدادات أثناء التشخيص.
+    """
+
+    telegram_bot_token: str = field(default="", repr=False)
+    gemini_api_key: str = field(default="", repr=False)
+    cloudflare_ai_token: str = field(default="", repr=False)
+
+    allowed_chat_ids: FrozenSet[int] = frozenset()
+    archive_channel_id: Optional[int] = None
+
+    archive_db_path: str = "secretary.db"
+    archive_txt_path: str = "archive_dump.txt"
+    state_db_path: str = "bot_state.db"
+    import_dir: str = "archive_import"
+    scan_limit: int = 5000
+
+    use_cf_format: bool = True
+    cf_daily_neuron_limit: int = 10000
+    gemini_daily_req_limit: int = 250
+    gemini_monthly_req_limit: int = 5000
+    ext_cache_ttl: int = 6 * 3600
+    analysis_cache_ttl: int = 2 * 3600
+    pending_ttl: int = 900
+
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_fallback_models: Tuple[str, ...] = ("gemini-3.8-flash", "gemini-4-hydrogen")
+    cloudflare_account_id: str = ""
+    cloudflare_ai_model: str = "@cf/zai-org/glm-4.7-flash"
+    cloudflare_fallback_models: Tuple[str, ...] = (
+        "@cf/openai/gpt-oss-120b",
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    )
+
+    port: int = 10000
+    webhook_url: str = ""
+
+    # ---- مسارات مشتقة تستخدمها الطبقات الأخرى ----
+    @property
+    def backup_db_path(self) -> str:
+        """مسار قاعدة النسخة الاحتياطية المستوردة."""
+        return os.path.join(self.import_dir, "latest_backup.db")
+
+    @property
+    def backup_txt_path(self) -> str:
+        """مسار ملف النسخة النصية المستوردة."""
+        return os.path.join(self.import_dir, "latest_backup.txt")
+
+    @property
+    def index_db_path(self) -> str:
+        """مسار قاعدة فهرس FTS5 (ملف مستقل داخل مجلد قاعدة الحالة)."""
+        parent = os.path.dirname(self.state_db_path) or "."
+        return os.path.join(parent, "archive_index.db")
+
+    @property
+    def gemini_models(self) -> Tuple[str, ...]:
+        """قائمة موديلات Gemini: الأساسي أولاً ثم البدائل بلا تكرار."""
+        models = [self.gemini_model, *self.gemini_fallback_models]
+        return tuple(dict.fromkeys(m for m in models if m))
+
+    @property
+    def cloudflare_models(self) -> Tuple[str, ...]:
+        """قائمة موديلات Cloudflare: الأساسي أولاً ثم البدائل بلا تكرار."""
+        models = [self.cloudflare_ai_model, *self.cloudflare_fallback_models]
+        return tuple(dict.fromkeys(m for m in models if m))
+
+    def replace(self, **changes: object) -> "Settings":
+        """نسخة معدّلة من الإعدادات (تُستخدم في الاختبارات)."""
+        return replace(self, **changes)
+
+
+def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
+    """يبني :class:`Settings` من متغيرات البيئة أو من قاموس صريح."""
+    env = os.environ if environ is None else environ
+    return Settings(
+        telegram_bot_token=_text(env, "TELEGRAM_BOT_TOKEN"),
+        gemini_api_key=_text(env, "GEMINI_API_KEY"),
+        cloudflare_ai_token=_text(env, "CLOUDFLARE_AI_TOKEN"),
+        allowed_chat_ids=_chat_ids(env, "ALLOWED_CHAT_ID"),
+        archive_channel_id=_optional_id(env, "ARCHIVE_CHANNEL_ID"),
+        archive_db_path=_text(env, "ARCHIVE_DB_PATH", "secretary.db"),
+        archive_txt_path=_text(env, "ARCHIVE_TXT_PATH", "archive_dump.txt"),
+        state_db_path=_text(env, "STATE_DB_PATH", "bot_state.db"),
+        import_dir=_text(env, "ARCHIVE_IMPORT_DIR", "archive_import"),
+        scan_limit=max(1, _number(env, "ARCHIVE_SCAN_LIMIT", 5000)),
+        use_cf_format=_flag(env, "USE_CF_FORMAT", True),
+        cf_daily_neuron_limit=_number(env, "CF_DAILY_NEURON_LIMIT", 10000),
+        gemini_daily_req_limit=_number(env, "GEMINI_DAILY_REQ_LIMIT", 250),
+        gemini_monthly_req_limit=_number(env, "GEMINI_MONTHLY_REQ_LIMIT", 5000),
+        ext_cache_ttl=_number(env, "EXT_CACHE_TTL", 6 * 3600),
+        analysis_cache_ttl=_number(env, "ANALYSIS_CACHE_TTL", 2 * 3600),
+        gemini_model=_text(env, "GEMINI_MODEL", "gemini-4-hydrogen"),
+        gemini_fallback_models=_items(
+            env, "GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-4-hydrogen"
+        ),
+        cloudflare_account_id=_text(env, "CLOUDFLARE_ACCOUNT_ID"),
+        cloudflare_ai_model=_text(env, "CLOUDFLARE_AI_MODEL", "@cf/zai-org/glm-4.7-flash"),
+        cloudflare_fallback_models=_items(
+            env,
+            "CLOUDFLARE_FALLBACK_MODELS",
+            "@cf/openai/gpt-oss-120b,@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        ),
+        port=_number(env, "PORT", 10000),
+        webhook_url=_text(env, "WEBHOOK_URL"),
+    )
+
+
+settings = load_settings()
+"""إعدادات العملية الحالية (تُقرأ عند الاستيراد)."""
+
+
+def get_settings() -> Settings:
+    """يعيد إعدادات العملية الحالية."""
+    return settings

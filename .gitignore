@@ -1,0 +1,23 @@
+# أسرار وبيانات محلية — لا تُرفع أبداً
+.env
+.env.*
+!.env.example
+
+# قواعد البيانات والأرشيف
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+archive_import/
+archive_index.db
+secretary.db
+bot_state.db
+
+# تنظيف
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/

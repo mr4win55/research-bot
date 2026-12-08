@@ -1,0 +1,236 @@
+"""تركيب تطبيق تيليجرام، منفذ الصحة، والتشغيل الآمن.
+
+لا تُطبع أي أسرار في السجلات: التوكن لا يظهر في أي رسالة سجل، ومسار
+الويب هو الشيء الوحيد الذي يحتوي التوكن ولا يُسجَّل.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Optional
+
+from telegram import Update
+from telegram.error import Conflict, TelegramError
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from app.ai import http as shared_http
+from app.ai.cloudflare import CloudflareAIClient
+from app.ai.gemini import GeminiClient
+from app.archive.reader import ArchiveReader
+from app.config import Settings, load_settings
+from app.handlers.bot import Bot
+from app.storage.state import StateManager
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Services:
+    """الخدمات الحيّة للعملية الحالية (تُغلق عند الإيقاف)."""
+
+    settings: Settings
+    state: StateManager
+    archive: ArchiveReader
+    gemini: GeminiClient
+    cloudflare: CloudflareAIClient
+    bot: Bot
+
+    def close(self) -> None:
+        """يغلق قواعد البيانات والفهرس."""
+        try:
+            self.state.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("تعذر إغلاق قاعدة الحالة: %s", type(exc).__name__)
+        try:
+            self.archive.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("تعذر إغلاق فهرس الأرشيف: %s", type(exc).__name__)
+
+
+def configure_logging(level: int = logging.INFO) -> None:
+    """يهيّئ السجلات ويخفض ضجيج HTTP حتى لا تظهر الروابط والمفاتيح."""
+    logging.basicConfig(
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        level=level,
+    )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+def build_services(settings: Settings) -> Services:
+    """ينشئ كل الخدمات ويشغّل تحديث الفهرس إن أمكن."""
+    state = StateManager(settings)
+    archive = ArchiveReader(settings)
+    gemini = GeminiClient(settings, state)
+    cloudflare = CloudflareAIClient(settings, state)
+    bot = Bot(settings, state, archive, gemini, cloudflare)
+    services = Services(settings, state, archive, gemini, cloudflare, bot)
+
+    # تعبئة الفهرس مرة واحدة عند بدء التشغيل (بدل انتظار أول رسالة)
+    started = time.perf_counter()
+    try:
+        info = archive.warm_index()
+        if info.indexed_sources:
+            logger.info(
+                "فهرس الأرشيف جاهز: %d سجل من %d مصدر في %dms (FTS=%s)",
+                info.indexed_docs,
+                info.indexed_sources,
+                info.elapsed_ms,
+                info.fts,
+            )
+        else:
+            logger.info("فهرس الأرشيف محدّث مسبقاً (FTS=%s)", info.fts)
+    except Exception as exc:  # noqa: BLE001 - فشل الفهرس لا يمنع التشغيل
+        logger.warning("تعذر تجهيز فهرس الأرشيف: %s", type(exc).__name__)
+    logger.debug("زمن تجهيز الخدمات: %.0fms", (time.perf_counter() - started) * 1000)
+    return services
+
+
+def build_application(settings: Optional[Settings] = None) -> Application:
+    """يبني تطبيق ``python-telegram-bot`` بكل معالجاته."""
+    settings = settings or load_settings()
+    if not settings.telegram_bot_token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN غير مضبوط.")
+
+    services = build_services(settings)
+    bot = services.bot
+
+    async def _post_shutdown(_application: Application) -> None:
+        await shared_http.close_client()
+        services.close()
+
+    app = (
+        Application.builder()
+        .token(settings.telegram_bot_token)
+        .post_shutdown(_post_shutdown)
+        .build()
+    )
+    app.add_handler(CommandHandler("start", bot.cmd_start))
+    app.add_handler(CommandHandler("help", bot.cmd_start))
+    app.add_handler(CommandHandler("status", bot.cmd_status))
+    app.add_handler(CommandHandler("quota", bot.cmd_status))
+    app.add_handler(CommandHandler("diag", bot.cmd_diag))
+    app.add_handler(CommandHandler("web", bot.cmd_web))
+    app.add_handler(CallbackQueryHandler(bot.on_callback))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, bot.on_message))
+    app.add_error_handler(on_error)
+    app.bot_data["services"] = services
+    return app
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """يسجّل الخطأ دون طباعة أي بيانات حساسة."""
+    logger.warning("handler error: %s", type(context.error).__name__)
+
+
+class _HealthHandler(BaseHTTPRequestHandler):
+    """يرد ``OK`` على أي طلب، ليبقى Render/UptimeRobot راضياً."""
+
+    def do_GET(self) -> None:  # noqa: N802 - اسم يفرضه BaseHTTPRequestHandler
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    do_HEAD = do_GET
+
+    def log_message(self, *args: object) -> None:
+        return
+
+
+def start_health_server(port: int) -> Optional[HTTPServer]:
+    """يشغّل خادم صحة صغيراً في خيط خفي ويعيده (أو ``None`` عند الفشل)."""
+    try:
+        server = HTTPServer(("0.0.0.0", port), _HealthHandler)
+    except OSError as exc:
+        logger.warning("تعذر تشغيل منفذ الصحة على %s: %s", port, exc)
+        return None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    logger.info("منفذ الصحة يعمل على %s", port)
+    return server
+
+
+def stop_health_server(server: Optional[HTTPServer]) -> None:
+    """يوقف خادم الصحة بهدوء."""
+    if server is None:
+        return
+    try:
+        server.shutdown()
+        server.server_close()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("تعذر إيقاف منفذ الصحة: %s", type(exc).__name__)
+
+
+def main() -> int:
+    """نقطة التشغيل: polling أو webhook حسب ``WEBHOOK_URL``."""
+    configure_logging()
+    settings = load_settings()
+    if not settings.telegram_bot_token:
+        logger.error("TELEGRAM_BOT_TOKEN غير مضبوط — لا يمكن التشغيل.")
+        return 1
+
+    try:
+        app = build_application(settings)
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        return 1
+
+    health: Optional[HTTPServer] = None
+    try:
+        if settings.webhook_url:
+            path = settings.telegram_bot_token
+            logger.info("التشغيل عبر webhook على المنفذ %s", settings.port)
+            app.run_webhook(
+                listen="0.0.0.0",
+                port=settings.port,
+                url_path=path,
+                webhook_url=f"{settings.webhook_url.rstrip('/')}/{path}",
+                drop_pending_updates=True,
+                allowed_updates=Update.ALL_TYPES,
+            )
+        else:
+            health = start_health_server(settings.port)
+            logger.info("التشغيل عبر long polling")
+            app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+    except Conflict:
+        logger.warning(
+            "تعارض: نسخة أخرى من البوت تعمل بنفس التوكن. توقفت هذه النسخة بهدوء؛ "
+            "أوقف النسخة القديمة أو أعد النشر."
+        )
+        return 0
+    except TelegramError as exc:
+        logger.warning("خطأ تيليجرام عند التشغيل: %s", type(exc).__name__)
+    except KeyboardInterrupt:
+        logger.info("إيقاف يدوي.")
+    finally:
+        stop_health_server(health)
+        if app.running:
+            try:
+                asyncio.run(shared_http.close_client())
+            except Exception as exc:  # noqa: BLE001 - الإغلاق لا يجب أن يُسقط الخروج
+                logger.debug("تعذر إغلاق عميل HTTP: %s", type(exc).__name__)
+    return 0
+
+
+__all__ = [
+    "Services",
+    "build_application",
+    "build_services",
+    "configure_logging",
+    "main",
+    "start_health_server",
+    "stop_health_server",
+]
