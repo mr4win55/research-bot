@@ -26,7 +26,7 @@ from telegram.ext import (
 logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
-logger = logging.getLogger("executive_analyst_bot_v3")
+logger = logging.getLogger("research_bot_v2")
 
 # ======================= الإعدادات =======================
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -58,7 +58,6 @@ BACKUP_DB = os.path.join(IMPORT_DIR, "latest_backup.db")
 BACKUP_TXT = os.path.join(IMPORT_DIR, "latest_backup.txt")
 SCAN_LIMIT = int(os.getenv("ARCHIVE_SCAN_LIMIT", "5000"))
 
-# 0 = لا يستهلك Cloudflare إلا عند الطلب التحليلي/البحث؛ 1 = يسمح بالتنسيق والتحليل الذكي
 USE_CF_FORMAT = os.getenv("USE_CF_FORMAT", "1").strip() == "1"
 CF_DAILY_NEURON_LIMIT = int(os.getenv("CF_DAILY_NEURON_LIMIT", "10000"))
 GEMINI_DAILY_REQ_LIMIT = int(os.getenv("GEMINI_DAILY_REQ_LIMIT", "250"))
@@ -80,7 +79,7 @@ FORCE_SEARCH_PREFIXES = (
 )
 PENDING_TTL_SECONDS = 900
 IMPORT_EXT = (".db", ".sqlite", ".sqlite3", ".txt")
-MAX_DOWNLOAD = 19 * 1024 * 1024  # حد تنزيل ملفات البوت = 20MB
+MAX_DOWNLOAD = 19 * 1024 * 1024
 
 # ======================= شخصية ثلاثية الأدوار =======================
 EXECUTIVE_ANALYST_SYSTEM_PROMPT = """أنت مساعد ذكي يعمل بثلاثة أدوار متكاملة باللغة العربية الفصحى الواضحة والعملية:
@@ -99,7 +98,6 @@ EXECUTIVE_ANALYST_SYSTEM_PROMPT = """أنت مساعد ذكي يعمل بثلا�
 - يُمنع تماماً إضافة أي رقم أو اسم أو تاريخ أو واقعة أو رابط غير موجود صراحةً في سجلات الأرشيف أو نتائج البحث الخارجي.
 - إذا لم تتوفر معلومة في المصدر، اذكر بوضوح أنها غير متوفرة في هذا المصدر.
 - حافظ على الروابط الفعلية كما وردت في نتائج البحث الخارجي فقط، ولا تخترع روابط."""
-
 
 # ======================= أدوات النص العربي =======================
 _DIAC = re.compile(r"[\u064B-\u0652\u0640]")
@@ -420,7 +418,6 @@ class ArchiveReader:
                     dt_val = self._fmt_date(r[date_col]) if date_col else ""
                     cat_val = "، ".join(tags_list) if tags_list else "عام"
 
-                    # مطابقة مباشرة + مطابقة جذرية للرموز
                     toks = [stem(t) for t in re.findall(r"[\w\u0600-\u06FF]+", text) if len(t) >= 2]
                     score = sum(1 for k in kws if k in nt or k in toks)
                     records.append({
@@ -435,14 +432,12 @@ class ArchiveReader:
                     })
 
                 if not kws or overview:
-                    # عينة منظمة وأحدث السجلات عند الأسئلة العامة/التحليلية
                     sample_step = max(1, len(records) // 8)
                     sampled = records[:6] + [records[i] for i in range(6, len(records), sample_step)][:6]
                     for item in sampled:
                         item["score"] = max(item["score"], 1)
                     out["hits"].extend(sampled)
                 else:
-                    # جمع المطابقات المباشرة مع السجلات المجاورة في نفس المصدر أو التاريخ للحفاظ على التسلسل
                     matched_idx = {idx for idx, rec in enumerate(records) if rec["score"] > 0}
                     expanded_idx = set(matched_idx)
                     for idx in matched_idx:
@@ -514,7 +509,6 @@ class ArchiveReader:
         return out
 
     def diagnose(self) -> str:
-        """تقرير فحص: هل يقرأ البوت بيانات حقيقية أم إشعار النسخة فقط؟ (بدون أي حصة)"""
         L, total_real = [], 0
         for label, p in (("القاعدة الرئيسية", self.db_path), ("النسخة المستوردة", BACKUP_DB)):
             if not p or not os.path.exists(p):
@@ -627,7 +621,6 @@ def build_context_bundle_text(res: Dict[str, Any], max_chars: int = 4500) -> str
 
 
 def render_archive(res: Dict[str, Any], query: str) -> Tuple[str, bool]:
-    """تنسيق محلي مجاني بالكامل (بدون أي ذكاء اصطناعي). يعيد (النص، هل يوجد محتوى مفيد)."""
     L = [f"📁 **أولاً — الأرشيف المحلي:** {esc(query[:80])}"]
     if res["keywords"]:
         L.append("🔎 الكلمات الجذرية: " + esc(" ، ".join(res["keywords"])))
@@ -693,4 +686,28 @@ def parse_force_search_query(raw: str) -> Tuple[bool, str]:
     text = (raw or "").strip()
     low = text.lower()
     for p in FORCE_SEARCH_PREFIXES:
-        if low.startswith(
+        if low.startswith(p):
+            return True, text[len(p):].lstrip(":：- \t\n").strip()
+    return False, text
+
+
+# ======================= Cloudflare =======================
+class CloudflareAIClient:
+    def __init__(self, account_id: str, token: str, model: str, state: StateManager):
+        self.account_id, self.token, self.model, self.state = account_id, token, model, state
+        self.models = list(dict.fromkeys(m for m in [model] + CLOUDFLARE_FALLBACK_MODELS if m))
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.account_id and self.token and self.models)
+
+    async def synthesize(
+        self,
+        query: str,
+        archive_bundle: str,
+        ext: Optional[Dict[str, Any]],
+        force_run: bool = False,
+    ) -> Optional[str]:
+        if not (self.configured and (USE_CF_FORMAT or force_run)):
+            return None
+        ext_txt = (ext or {}).get("
