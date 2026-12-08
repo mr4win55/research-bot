@@ -685,7 +685,7 @@ class BotHandlers:
             "• `ملخص` / `آخر` / `إحصائيات`: نظرة شاملة على الأرشيف.\n"
             "• `بحث: ...` أو `/web ...`: بحث خارجي عبر Gemini (مع كاش).\n"
             "• أضف كلمة `لخص` أو `حلل` لتنسيق ذكي (إن فُعّل `USE_CF_FORMAT=1`).\n"
-            "• أرسل ملف النسخة الاحتياطية (.db/.txt) إلى قناة الأرشيف ليُستورد تلقائياً.\n\n"
+            "• أرسل ملف النسخة الاحتياطية (.db/.txt) هنا في المحادثة (أو حوّله من القناة) ليُستورد فوراً.\n\n"
             "الأوامر: `/status` ، `/web <سؤال>`",
         )
 
@@ -706,7 +706,8 @@ class BotHandlers:
     async def cmd_diag(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
             return
-        await self._reply(update.effective_message, self.archive.diagnose())
+        extra = f"\n• ARCHIVE_CHANNEL_ID: `{ARCHIVE_CHANNEL_ID}`" if ARCHIVE_CHANNEL_ID is not None else "\n• ⚠️ ARCHIVE_CHANNEL_ID غير مضبوط"
+        await self._reply(update.effective_message, self.archive.diagnose() + extra)
 
     async def cmd_web(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
@@ -731,26 +732,72 @@ class BotHandlers:
 
         doc = post.document
         if doc and (doc.file_name or "").lower().endswith(IMPORT_EXT):
-            if (doc.file_size or 0) > MAX_DOWNLOAD:
-                logger.warning("backup file too large for Bot API: %s", doc.file_size)
-                return
-            tmp = os.path.join(IMPORT_DIR, f"tmp_{uuid.uuid4().hex[:8]}")
-            try:
-                f = await doc.get_file()
-                await f.download_to_drive(custom_path=tmp)
-                kind = self.archive.import_file(tmp, doc.file_name)
-                logger.info("archive file imported: %s (%s)", doc.file_name, kind)
-                if kind in ("db", "txt"):
-                    for cid in ALLOWED_CHAT_IDS:
-                        try:
-                            await context.bot.send_message(cid, f"✅ تم استيراد نسخة الأرشيف: {doc.file_name}")
-                        except Exception:
-                            pass
-            except Exception as exc:
-                logger.warning("import failed: %s", exc)
-            finally:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
+            msg = await self._import_document(doc)
+            logger.info("channel file: %s", msg)
+            if msg.startswith("✅"):
+                for cid in ALLOWED_CHAT_IDS:
+                    try:
+                        await context.bot.send_message(cid, msg)
+                    except Exception:
+                        pass
+
+    async def _import_document(self, doc) -> str:
+        name = doc.file_name or ""
+        if not name.lower().endswith(IMPORT_EXT):
+            return f"⚠️ نوع الملف غير مدعوم: {name} (المدعوم: db, sqlite, txt)"
+        if (doc.file_size or 0) > MAX_DOWNLOAD:
+            return "⚠️ الملف أكبر من 20MB (حد تنزيل البوتات)."
+        tmp = os.path.join(IMPORT_DIR, f"tmp_{uuid.uuid4().hex[:8]}")
+        try:
+            f = await doc.get_file()
+            await f.download_to_drive(custom_path=tmp)
+            kind = self.archive.import_file(tmp, name)
+            if kind in ("db", "txt"):
+                return f"✅ تم استيراد نسخة الأرشيف: {name}"
+            return f"⚠️ الملف غير صالح ({kind}): {name}"
+        except Exception as exc:
+            logger.warning("import failed: %s", exc)
+            return f"⚠️ فشل الاستيراد: {exc}"
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    async def restore_from_pinned(self, bot) -> str:
+        """يستعيد آخر نسخة احتياطية من الرسالة المثبتة في قناة الأرشيف (تنجو من إعادة تشغيل Render)."""
+        if ARCHIVE_CHANNEL_ID is None:
+            return "⚠️ ARCHIVE_CHANNEL_ID غير مضبوط في Environment."
+        try:
+            chat = await bot.get_chat(ARCHIVE_CHANNEL_ID)
+        except Exception as exc:
+            return f"⚠️ تعذر الوصول للقناة (تأكد أن البوت مشرف فيها): {exc}"
+        pm = getattr(chat, "pinned_message", None)
+        doc = getattr(pm, "document", None) if pm else None
+        if not doc:
+            return "⚠️ لا توجد رسالة مثبتة تحتوي ملف نسخة احتياطية في القناة. ثبّت آخر ملف .db ثم أرسل /restore"
+        return await self._import_document(doc)
+
+    async def on_start(self, app: Application) -> None:
+        if os.path.exists(BACKUP_DB) or os.path.exists(BACKUP_TXT):
+            return
+        logger.info("restore on start: %s", await self.restore_from_pinned(app.bot))
+
+    async def handle_document(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """استيراد ملف أرشيف يُرسل (أو يُحوَّل) مباشرة إلى البوت في المحادثة الخاصة."""
+        if not self._authorized(update):
+            return
+        msg = update.effective_message
+        if not msg or not msg.document:
+            return
+        result = await self._import_document(msg.document)
+        if BACKUP_MARK in norm(msg.caption or "") and result.startswith("✅"):
+            logger.info("auto backup imported silently: %s", msg.document.file_name)
+            return  # النسخ التلقائية من السكرتير: بدون رد حتى لا تزعجك المحادثة
+        await self._reply(msg, result)
+
+    async def cmd_restore(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        await self._reply(update.effective_message, await self.restore_from_pinned(context.bot))
 
     async def handle_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
@@ -845,14 +892,16 @@ def build_application() -> Application:
     gem = GeminiResearchClient(GEMINI_API_KEY, GEMINI_MODEL, state)
     h = BotHandlers(state, archive, cf, gem)
 
-    app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    app = Application.builder().token(TELEGRAM_BOT_TOKEN).post_init(h.on_start).build()
     app.add_handler(CommandHandler("start", h.cmd_start))
     app.add_handler(CommandHandler("status", h.cmd_status))
     app.add_handler(CommandHandler("web", h.cmd_web))
     app.add_handler(CommandHandler("diag", h.cmd_diag))
+    app.add_handler(CommandHandler("restore", h.cmd_restore))
     app.add_handler(MessageHandler(
         filters.UpdateType.CHANNEL_POST | filters.UpdateType.EDITED_CHANNEL_POST, h.handle_channel_post
     ))
+    app.add_handler(MessageHandler(filters.Document.ALL & filters.ChatType.PRIVATE, h.handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, h.handle_message))
     app.add_handler(CallbackQueryHandler(h.handle_callback))
     app.add_error_handler(on_error)
