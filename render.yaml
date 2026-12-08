@@ -1,0 +1,36 @@
+# نشر تلقائي على Render (خطة مجانية).
+# القيم السرية تُضبط من لوحة Render ولا تُحفظ في المستودع.
+services:
+  - type: web
+    name: research-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.3"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_AI_TOKEN
+        sync: false
+      - key: ALLOWED_CHAT_ID
+        sync: false
+      - key: ARCHIVE_CHANNEL_ID
+        sync: false
+      - key: USE_CF_FORMAT
+        value: "1"
+      - key: ARCHIVE_SCAN_LIMIT
+        value: "5000"
+      - key: GEMINI_DAILY_REQ_LIMIT
+        value: "250"
+      - key: GEMINI_MONTHLY_REQ_LIMIT
+        value: "5000"
+      - key: CF_DAILY_NEURON_LIMIT
+        value: "10000"
