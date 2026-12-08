@@ -146,8 +146,39 @@ python bot.py                 # أو: python main.py
    بجانب `STATE_DB_PATH`).
 4. لنسخة Docker: `docker build -t research-bot . && docker run --env-file .env research-bot`.
 
-> ترقية من النسخة السابقة: أمر التشغيل صار `python bot.py` (أو
-> `python main.py`)، و`research_bot_v2.py` حُذف لأنه كان نسخة مكررة.
+### بيئة تجريبية (staging) على Render
+
+أضِف خدمة Web Service ثانية (أو استخدم خدمة `research-bot-staging` من
+`render.yaml`) بنفس الكود، مع هذه الإعدادات:
+
+| الإعداد | القيمة |
+| --- | --- |
+| Runtime | Python 3.12.3 (`PYTHON_VERSION=3.12.3`) |
+| Build Command | `pip install -r requirements.txt` |
+| Start Command | `python bot.py` (أو `python research_bot_v2.py` للتوافق) |
+| Health Check Path | `/` |
+| Instance Type | Free (أو Starter إن أردت قرصاً دائماً) |
+| Instances | **1** فقط، لا تزدها أبداً |
+| Auto-Deploy | مفعّل، أو أطفئه وانشر يدوياً |
+| `TELEGRAM_BOT_TOKEN` | توكن **بوت تجريبي منفصل** — نفس التوكن على خدمتين = `Conflict` |
+| `ALLOWED_CHAT_ID` | محادثتك التجريبية فقط |
+| `ARCHIVE_CHANNEL_ID` | قناة تجريبية منفصلة أو فارغة |
+| الحصص | `GEMINI_DAILY_REQ_LIMIT=50`، `GEMINI_MONTHLY_REQ_LIMIT=500`، `CF_DAILY_NEURON_LIMIT=1000`، `ARCHIVE_SCAN_LIMIT=1000` |
+
+حدود Render المجانية التي تهمّ البوت:
+
+- الخدمة المجانية **تتوقف بعد 15 دقيقة بلا أي طلب HTTP وارد**، والبوت لا
+  يستقبل طلبات (هو من يبدأ الاتصال). أضف Ping خارجي (UptimeRobot مثلاً)
+  على `https://<service>.onrender.com/` كل 10 دقائق ليبقى منفذ الصحة حياً.
+- لا يمكن إرفاق **قرص دائم** بالخطة المجانية؛ الملفات (قواعد الأرشيف
+  والحالة) تضيع عند كل إعادة نشر أو نوم. للبيانات الدائمة: خطة Starter
+  (7$ شهرياً) + Disk على `/data` + المسارات الثلاثة أعلاه.
+- الحد 750 ساعة تشغيل شهرياً لكل مساحة عمل، تُقتسم بين الإنتاج وstaging.
+
+> ترقية من النسخة السابقة: أمر التشغيل المفضّل `python bot.py` (أو
+> `python main.py`). ولو كان إعداد النشر القديم يستخدم
+> `python research_bot_v2.py` فسيظل يعمل: الملف بقي كواجهة توافق رقيقة
+> تستدعي `app.app.main` بلا أي منطق مكرر.
 
 ## الاختبارات
 
