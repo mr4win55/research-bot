@@ -86,6 +86,7 @@ class Settings:
     scan_limit: int = 5000
 
     use_cf_format: bool = True
+    archive_web_auto: bool = True
     cf_daily_neuron_limit: int = 10000
     gemini_daily_req_limit: int = 250
     gemini_monthly_req_limit: int = 5000
@@ -154,6 +155,7 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         import_dir=_text(env, "ARCHIVE_IMPORT_DIR", "archive_import"),
         scan_limit=max(1, _number(env, "ARCHIVE_SCAN_LIMIT", 5000)),
         use_cf_format=_flag(env, "USE_CF_FORMAT", True),
+        archive_web_auto=_flag(env, "ARCHIVE_WEB_AUTO", True),
         cf_daily_neuron_limit=_number(env, "CF_DAILY_NEURON_LIMIT", 10000),
         gemini_daily_req_limit=_number(env, "GEMINI_DAILY_REQ_LIMIT", 250),
         gemini_monthly_req_limit=_number(env, "GEMINI_MONTHLY_REQ_LIMIT", 5000),

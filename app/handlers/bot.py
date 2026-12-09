@@ -9,6 +9,7 @@ from typing import Any, Dict
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from app.archive.extract import build_web_query, extract_details, needs_external
 from app.concurrency import run_db
 from app.formatting import (
     build_context_bundle_text,
@@ -42,14 +43,25 @@ class Bot(CommandsMixin, MessagesMixin, CallbacksMixin):
             bundle = build_context_bundle_text(result)
             wants_ai = bool(result.get("wants_ai"))
 
+            hits = result.get("hits") or []
             if force_web:
-                await self._force_web(update, context, query, archive_text, bundle)
+                await self._force_web(update, context, query, archive_text, bundle, hits)
                 return
 
             if found:
-                await self._answer_from_archive(
-                    update, context, query, archive_text, bundle, result, wants_ai
-                )
+                if (
+                    self.settings.archive_web_auto
+                    and self.gemini.configured
+                    and needs_external(hits)
+                ):
+                    # ثلاث خطوات: أرشيف ← ويب بتفاصيل الأرشيف ← ترتيب الرد
+                    await self._external_answer(
+                        update, context, query, archive_text, bundle, hits
+                    )
+                else:
+                    await self._answer_from_archive(
+                        update, context, query, archive_text, bundle, result, wants_ai
+                    )
                 return
 
             if not self.gemini.configured:
@@ -84,12 +96,37 @@ class Bot(CommandsMixin, MessagesMixin, CallbacksMixin):
         query: str,
         archive_text: str,
         bundle: str,
+        hits: list | None = None,
     ) -> None:
         """مسار البحث الخارجي الإجباري مع تحليل أو قراءة Cloudflare."""
+        await self._external_answer(
+            update, context, query, archive_text, bundle, hits or []
+        )
+
+    async def _external_answer(
+        self,
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+        query: str,
+        archive_text: str,
+        bundle: str,
+        hits: list,
+    ) -> None:
+        """يبحث في الويب باستعلام مستخرج من الأرشيف ثم يرتّب الرد."""
         chat_id = update.effective_chat.id if update.effective_chat else 0
+        details = extract_details(hits)
+        web_query, added = build_web_query(query, details)
         await self.typing(context.bot, chat_id)
-        ext = await self.gemini.search_external(query)
-        parts = [archive_text, render_ext(ext)]
+        ext = await self.gemini.search_external(web_query)
+        parts = [archive_text]
+        if added:
+            parts.append(
+                "🔎 **استعلام الويب المستخرج من الأرشيف:** "
+                + esc(" ، ".join(added[:8]))
+                + "\n🌐 بحث الويب: "
+                + esc(web_query[:200])
+            )
+        parts.append(render_ext(ext))
         analysis, error = await self.gemini.analyze_archive_and_web(query, bundle, ext)
         if analysis:
             parts.append(render_analysis(analysis))
