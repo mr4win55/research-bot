@@ -1,0 +1,295 @@
+"""توحيد أسماء الفرق والدوريات إلى الإنجليزية.
+
+الهدف: نفس الفريق يظهر باسم عربي في وصف المنشور وباسم لاتيني في صورة
+التذكرة. نطبّع الاثنين إلى اسم إنجليزي واحد حتى يبقى الجدول نظيفاً.
+
+الجدول يدوي ومحدود: أي اسم غير معروف يبقى كما هو ويُعلَّم كحقل يحتاج
+مراجعة، ولا نخمّنه أبداً.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Optional, Tuple
+
+from app.text import norm
+
+# كلمات نزيلها من بداية الاسم قبل المطابقة
+_NOISE = (
+    "نادي كرة القدم",
+    "نادي كره القدم",
+    "فريق كرة القدم",
+    "فريق",
+    "نادي",
+    "club",
+    "football club",
+    "fc",
+    "cf",
+    "sc",
+    "ac",
+    "as",
+    "ss",
+    "cd",
+    "rc",
+)
+
+_PUNCT = re.compile(r"[^\w\u0600-\u06FF ]+")
+_SPACES = re.compile(r"\s+")
+
+# الاسم الإنجليزي الرسمي ← كل الأسماء التي تعني نفس الفريق
+_TEAMS = {
+    "Real Madrid": ("ريال مدريد", "real madrid", "ريال مدريدى"),
+    "Barcelona": ("برشلونة", "برشلونه", "barcelona", "fc barcelona"),
+    "Atletico Madrid": ("اتلتيكو مدريد", "اتليتيكو مدريد", "atletico madrid", "atlético madrid"),
+    "Athletic Bilbao": ("اتلتيك بيلباو", "اتلتيك بلباو", "athletic bilbao", "athletic club"),
+    "Real Sociedad": ("ريال سوسيداد", "real sociedad"),
+    "Real Betis": ("ريال بيتيس", "betis", "real betis"),
+    "Sevilla": ("اشبيلية", "إشبيلية", "sevilla"),
+    "Valencia": ("فالنسيا", "valencia"),
+    "Villarreal": ("فياريال", "villarreal"),
+    "Osasuna": ("اوساسونا", "أوساسونا", "osasuna"),
+    "Elche": ("ايلتشي", "إلتشي", "elche"),
+    "Cadiz": ("كاديز", "cadiz", "cádiz"),
+    "Mallorca": ("مايوركا", "mallorca"),
+    "Girona": ("جيرونا", "girona"),
+    "Celta Vigo": ("سيلتا فيغو", "celta vigo", "celta"),
+    "Getafe": ("خيتافي", "getafe"),
+    "Rayo Vallecano": ("رايو فاييكانو", "rayo vallecano"),
+    "Alaves": ("الافيس", "deportivo alaves", "alavés"),
+    "Las Palmas": ("لاس بالماس", "las palmas"),
+    "Espanyol": ("اسبانيول", "espanyol"),
+    "Newcastle United": ("نيوكاسل", "نيوكاسل يونايتد", "newcastle", "newcastle united"),
+    "Sunderland": ("سندرلاند", "sunderland"),
+    "Manchester United": ("مانشستر يونايتد", "manchester united", "man utd"),
+    "Manchester City": ("مانشستر سيتي", "manchester city", "man city"),
+    "Liverpool": ("ليفربول", "liverpool"),
+    "Arsenal": ("ارسنال", "أرسنال", "arsenal"),
+    "Chelsea": ("تشيلسي", "chelsea"),
+    "Tottenham Hotspur": ("توتنهام", "tottenham", "tottenham hotspur", "spurs"),
+    "Aston Villa": ("استون فيلا", "aston villa"),
+    "Brighton": ("برايتون", "brighton", "brighton hove albion"),
+    "West Ham United": ("وست هام", "west ham", "west ham united"),
+    "Everton": ("ايفرتون", "everton"),
+    "Fulham": ("فولهام", "fulham"),
+    "Crystal Palace": ("كريستال بالاس", "crystal palace"),
+    "Brentford": ("برينتفورد", "brentford"),
+    "Wolves": ("ولفرهامبتون", "wolves", "wolverhampton"),
+    "Nottingham Forest": ("نوتنغهام فورست", "nottingham forest"),
+    "Leicester City": ("ليستر سيتي", "leicester", "leicester city"),
+    "Leeds United": ("ليدز يونايتد", "leeds", "leeds united"),
+    "Bournemouth": ("بورنموث", "bournemouth", "afc bournemouth"),
+    "Burnley": ("بيرنلي", "burnley"),
+    "Juventus": ("يوفنتوس", "juventus", "juve"),
+    "Udinese": ("اودينيزي", "udinese", "udinese calcio"),
+    "Milan": ("ميلان", "ac milan", "milan"),
+    "Inter Milan": ("انتر ميلان", "inter", "inter milan", "internazionale"),
+    "Napoli": ("نابولي", "napoli"),
+    "Roma": ("روما", "roma", "as roma"),
+    "Lazio": ("لاتسيو", "lazio"),
+    "Atalanta": ("اتالانتا", "atalanta"),
+    "Fiorentina": ("فيورنتينا", "fiorentina"),
+    "Bologna": ("بولونيا", "bologna"),
+    "Torino": ("تورينو", "torino"),
+    "Parma": ("بارما", "parma"),
+    "Genoa": ("جنوى", "genoa"),
+    "Cagliari": ("كالياري", "cagliari"),
+    "Lecce": ("ليتشي", "lecce"),
+    "Verona": ("هيلاس فيرونا", "verona", "hellas verona"),
+    "Bayern Munich": ("بايرن ميونخ", "بايرن", "bayern", "bayern munich"),
+    "Borussia Dortmund": ("بوروسيا دورتموند", "دورتموند", "dortmund", "borussia dortmund"),
+    "RB Leipzig": ("لايبزيغ", "لايبزيج", "leipzig", "rb leipzig"),
+    "Bayer Leverkusen": ("باير ليفركوزن", "ليفركوزن", "leverkusen", "bayer leverkusen"),
+    "Eintracht Frankfurt": ("اينتراخت فرانكفورت", "frankfurt", "eintracht frankfurt"),
+    "Union Berlin": ("يونيون برلين", "union berlin"),
+    "Wolfsburg": ("فولفسبورغ", "wolfsburg"),
+    "Freiburg": ("فرايبورغ", "freiburg"),
+    "Stuttgart": ("شتوتغارت", "stuttgart"),
+    "Werder Bremen": ("فيردر بريمن", "werder bremen"),
+    "Paris Saint-Germain": ("باريس سان جيرمان", "psg", "paris saint germain", "paris sg"),
+    "Marseille": ("مارسيليا", "marseille", "olympique marseille"),
+    "Lyon": ("ليون", "lyon", "olympique lyonnais"),
+    "Monaco": ("موناكو", "monaco", "as monaco"),
+    "Lille": ("ليل", "lille", "losc"),
+    "Nice": ("نيس", "nice", "ogc nice"),
+    "Lens": ("لانس", "lens", "rc lens"),
+    "Rennes": ("رين", "rennes", "stade rennais"),
+    "Ajax": ("اياكس", "ajax"),
+    "PSV Eindhoven": ("ايندهوفن", "psv", "psv eindhoven"),
+    "Feyenoord": ("فينورد", "feyenoord"),
+    "Twente": ("توينتي", "twente", "fc twente"),
+    "Go Ahead Eagles": ("جو اهد ايغلز", "go ahead eagles"),
+    "AZ Alkmaar": ("از الكمار", "az alkmaar", "az"),
+    "Benfica": ("بنفيكا", "benfica"),
+    "Porto": ("بورتو", "porto", "fc porto"),
+    "Sporting CP": ("سبورتينغ لشبونة", "sporting", "sporting cp", "sporting lisbon"),
+    "Braga": ("براغا", "braga"),
+    "Galatasaray": ("غلطة سراي", "galatasaray"),
+    "Fenerbahce": ("فنربخشة", "fenerbahce", "fenerbahçe"),
+    "Besiktas": ("بشكتاش", "besiktas", "beşiktaş"),
+    "Zamalek": ("الزمالك", "zamalek"),
+    "Al Ahly": ("الاهلي", "الأهلي", "al ahly"),
+    "Wydad Athletic Club": ("الوداد", "الوداد الرياضي", "wydad", "wydad athletic club"),
+    "Raja Casablanca": ("الرجاء", "الرجاء البيضاوي", "raja", "raja casablanca"),
+    "Renaissance Zemamra": ("نهضة الزمامرة", "renaissance zemamra", "zemamra"),
+    "FAR Rabat": ("الجيش الملكي", "far rabat", "as far"),
+    "Maghreb de Fes": ("المغرب الفاسي", "maghreb de fes", "mas fes"),
+    "RS Berkane": ("النهضة البركانية", "rs berkane", "renaissance berkane"),
+    "Moghreb Tetouan": ("المغرب التطواني", "moghreb tetouan"),
+    "Olympic Safi": ("اولمبيك اسفي", "olympic safi"),
+    "Difaâ El Jadidi": ("الدفاع الجديدي", "difaa el jadidi", "difaâ el jadidi"),
+    "Ittihad Tanger": ("اتحاد طنجة", "ittihad tanger"),
+    "Hassania Agadir": ("حسنية اكادير", "hassania agadir"),
+    "Chabab Mohammedia": ("شباب المحمدية", "chabab mohammedia"),
+    "Al Hilal": ("الهلال", "al hilal"),
+    "Al Nassr": ("النصر", "al nassr"),
+    "Al Ittihad": ("الاتحاد", "al ittihad"),
+    "Al Ahli Jeddah": ("الاهلي السعودي", "al ahli jeddah"),
+    "Inter Miami": ("انتر ميامي", "inter miami"),
+    "Boca Juniors": ("بوكا جونيورز", "boca juniors"),
+    "River Plate": ("ريفر بليت", "river plate"),
+    "Flamengo": ("فلامنغو", "flamengo"),
+    "Palmeiras": ("بالميراس", "palmeiras"),
+}
+
+_LEAGUES = {
+    "La Liga": ("laliga", "la liga", "الليغا", "الدوري الاسباني", "الدوري الإسباني"),
+    "Premier League": ("premier league", "الدوري الانجليزي", "الدوري الإنجليزي", "epl"),
+    "Serie A": ("serie a", "الدوري الايطالي", "الدوري الإيطالي"),
+    "Bundesliga": ("bundesliga", "الدوري الالماني", "الدوري الألماني"),
+    "Ligue 1": ("ligue 1", "الدوري الفرنسي"),
+    "Eredivisie": ("eredivisie", "الدوري الهولندي"),
+    "Primeira Liga": ("primeira liga", "الدوري البرتغالي"),
+    "Süper Lig": ("super lig", "süper lig", "الدوري التركي"),
+    "Botola": ("botola", "البطولة الوطنية", "الدوري المغربي"),
+    "Saudi Pro League": ("saudi pro league", "الدوري السعودي", "roshn"),
+    "Egyptian Premier League": ("egyptian premier league", "الدوري المصري"),
+    "Champions League": ("champions league", "دوري ابطال اوروبا", "دوري أبطال أوروبا"),
+    "Europa League": ("europa league", "الدوري الاوروبي"),
+}
+
+_COUNTRIES = {
+    "Spain": ("spain", "espagne", "españa", "اسبانيا", "إسبانيا", "بطولة اسبانيا", "بطولة إسبانيا", "الليغا"),
+    "England": ("england", "angleterre", "انجلترا", "إنجلترا"),
+    "Italy": ("italy", "italie", "italia", "ايطاليا", "إيطاليا"),
+    "Germany": ("germany", "allemagne", "deutschland", "المانيا", "ألمانيا"),
+    "France": ("france", "فرنسا"),
+    "Netherlands": ("netherlands", "pays-bas", "pays bas", "هولندا"),
+    "Portugal": ("portugal", "البرتغال"),
+    "Turkey": ("turkey", "turquie", "تركيا"),
+    "Morocco": ("morocco", "maroc", "المغرب"),
+    "Saudi Arabia": ("saudi arabia", "arabie saoudite", "السعودية"),
+    "Egypt": ("egypt", "egypte", "مصر"),
+    "Qatar": ("qatar", "قطر"),
+    "UAE": ("uae", "emirates", "الامارات"),
+    "USA": ("usa", "united states", "الولايات المتحدة"),
+    "Brazil": ("brazil", "bresil", "البرازيل"),
+    "Argentina": ("argentina", "الارجنتين"),
+}
+
+_ALIAS_INDEX = {}
+
+
+def _key(name: str) -> str:
+    """يطبّع اسماً للمقارنة: بلا تشكيل ولا رموز ولا كلمات نادي/FC."""
+    text = norm(name or "").replace("&", " و ")
+    text = _PUNCT.sub(" ", text)
+    text = _SPACES.sub(" ", text).strip()
+    for noise in _NOISE:
+        if text == noise:
+            return ""
+        if text.startswith(noise + " "):
+            text = text[len(noise) + 1 :].strip()
+    return text
+
+
+def _build_index() -> None:
+    """يبني فهرس الأسماء مرة واحدة."""
+    if _ALIAS_INDEX:
+        return
+    for canonical, aliases in _TEAMS.items():
+        _ALIAS_INDEX[_key(canonical)] = canonical
+        for alias in aliases:
+            key = _key(alias)
+            if key:
+                _ALIAS_INDEX[key] = canonical
+
+
+def canonical_team(name: str) -> Tuple[str, bool]:
+    """يعيد ``(الاسم الإنجليزي، هل هو معروف في القاموس)``.
+
+    الاسم غير المعروف يبقى كما هو بعد تنظيف بسيط، ويُعلَّم للمراجعة.
+    """
+    _build_index()
+    key = _key(name)
+    if not key:
+        return "", False
+    hit = _ALIAS_INDEX.get(key)
+    if hit:
+        return hit, True
+    # محاولة مطابقة بدون لاحقة المدينة أو "United"
+    for suffix in (" united", " city", " fc", " club"):
+        if key.endswith(suffix) and key[: -len(suffix)] in _ALIAS_INDEX:
+            return _ALIAS_INDEX[key[: -len(suffix)]], True
+    # حروف لاتينية: نعيد صيغة مرتبة بأحرف كبيرة
+    if re.search(r"[A-Za-z]", name or ""):
+        return _SPACES.sub(" ", (name or "").strip()), False
+    return _SPACES.sub(" ", (name or "").strip()), False
+
+
+def canonical_country(name: str) -> str:
+    """يوحّد اسم البلد (Espagne/Spain/إسبانيا) إلى الإنجليزية."""
+    key = _key(name)
+    if not key:
+        return ""
+    for canonical, aliases in _COUNTRIES.items():
+        if key == _key(canonical) or key in {_key(a) for a in aliases}:
+            return canonical
+    return (name or "").strip()
+
+
+def canonical_league(name: str) -> str:
+    """يوحّد اسم الدوري (LaLiga/La Liga/الليغا)."""
+    key = _key(name)
+    if not key:
+        return ""
+    for canonical, aliases in _LEAGUES.items():
+        if key == _key(canonical) or key in {_key(a) for a in aliases}:
+            return canonical
+    return (name or "").strip()
+
+
+def league_label(country: str, league: str) -> str:
+    """يجمع البلد والدوري في وسم واحد قصير."""
+    country = canonical_country(country)
+    league = canonical_league(league)
+    if league and country:
+        return f"{league} ({country})"
+    return league or country
+
+
+def team_aliases(name: str) -> Tuple[str, ...]:
+    """يعيد كل صيغ اسم الفريق (عربية ولاتينية) للمطابقة في نص عربي."""
+    _build_index()
+    canonical, _known = canonical_team(name)
+    aliases = [canonical.lower()] if canonical else []
+    for key, value in _TEAMS.items():
+        if value == canonical or key == canonical:
+            aliases.extend(alias.lower() for alias in _TEAMS[key])
+            break
+    return tuple(dict.fromkeys(a for a in aliases if a))
+
+
+def known_team(name: str) -> Optional[str]:
+    """يعيد الاسم الإنجليزي إن كان الفريق في القاموس، وإلا ``None``."""
+    canonical, known = canonical_team(name)
+    return canonical if known else None
+
+
+__all__ = [
+    "canonical_team",
+    "canonical_country",
+    "canonical_league",
+    "league_label",
+    "known_team",
+    "team_aliases",
+]

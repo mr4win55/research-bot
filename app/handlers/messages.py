@@ -40,6 +40,8 @@ class MessagesMixin(HandlerBase):
         raw = (message.text or message.caption or "").strip()
         if not raw:
             return
+        if await self.try_ticket_command(update, context, raw):
+            return
         force_web, query = parse_force_search_query(raw)
         if not query:
             await self.reply(

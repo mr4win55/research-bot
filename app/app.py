@@ -59,6 +59,10 @@ class Services:
             self.archive.close()
         except Exception as exc:  # noqa: BLE001
             logger.warning("تعذر إغلاق فهرس الأرشيف: %s", type(exc).__name__)
+        try:
+            self.bot.match_store.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("تعذر إغلاق قاعدة التذاكر: %s", type(exc).__name__)
 
 
 def configure_logging(level: int = logging.INFO) -> None:
@@ -132,6 +136,12 @@ def build_application(settings: Optional[Settings] = None) -> Application:
     app.add_handler(CommandHandler("quota", bot.cmd_status))
     app.add_handler(CommandHandler("diag", bot.cmd_diag))
     app.add_handler(CommandHandler("web", bot.cmd_web))
+    app.add_handler(CommandHandler("table", bot.cmd_table))
+    app.add_handler(CommandHandler("tickets", bot.cmd_table))
+    app.add_handler(CommandHandler("missing", bot.cmd_missing))
+    app.add_handler(CommandHandler("fill", bot.cmd_fill))
+    app.add_handler(CommandHandler("export", bot.cmd_export))
+    app.add_handler(CommandHandler("reset", bot.cmd_reset))
     app.add_handler(CallbackQueryHandler(bot.on_callback))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, bot.on_message))
     app.add_error_handler(on_error)

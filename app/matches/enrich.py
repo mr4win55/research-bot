@@ -1,0 +1,183 @@
+"""إكمال حقول التذاكر الناقصة بالبحث والذكاء الاصطناعي.
+
+القاعدة: لا نخمّن. نرسل للسجل الناقص فقط، مع نتائج بحث حقيقية من الويب،
+ونطلب JSON صارماً. أي حقل بلا دليل يبقى فارغاً.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any, Dict, List, Optional, Sequence
+
+from app.ai.cloudflare import CloudflareAIClient
+from app.ai.gemini import GeminiClient
+from app.config import Settings
+from app.matches.store import MatchStore
+from app.matches.teams import canonical_league, canonical_team
+
+logger = logging.getLogger(__name__)
+
+BATCH = 6
+_SEARCH_ROWS = 4
+_JSON_ARRAY = re.compile(r"\[.*\]", re.S)
+
+_SYSTEM_RULES = """أنت مدقق بيانات مباريات. تعيد JSON فقط بلا أي شرح.
+قواعد صارمة:
+- أكمل فقط الحقول الفارغة أو الناقصة في كل سجل.
+- أسماء الفرق بالإنجليزية الرسمية وبصيغة مرتبة.
+- التاريخ YYYY-MM-DD والوقت HH:MM بتوقيت المغرب إن وُجد دليل.
+- التوقع بصيغة موحّدة: 1 أو X أو 2 أو 1X أو X2 أو 12 أو O2.5 أو U2.5 أو AH1 -1 أو BTTS.
+- اعتمد على الأدلة المرفقة فقط. لا دليل = أعد الحقل فارغاً.
+- أعد مصفوفة بنفس ترتيب السجلات وبنفس id."""
+
+
+def _prompt(rows: Sequence[Dict[str, Any]], evidence: Dict[int, str]) -> str:
+    """يبني طلب الإكمال مع الأدلة."""
+    payload = []
+    for row in rows:
+        payload.append(
+            {
+                "id": row["id"],
+                "date": row.get("date", ""),
+                "time": row.get("time", ""),
+                "league": row.get("league", ""),
+                "home": row.get("home", ""),
+                "away": row.get("away", ""),
+                "pick": row.get("pick", ""),
+                "odds": row.get("odds", ""),
+                "raw": (row.get("raw") or "")[:300],
+                "evidence": evidence.get(row["id"], "")[:900],
+            }
+        )
+    return (
+        "السجلات:\n"
+        + json.dumps(payload, ensure_ascii=False)
+        + "\n\nأعد مصفوفة JSON فقط. لكل سجل: "
+        '{"id":..,"date":"..","time":"..","league":"..","country":"..",'
+        '"home":"..","away":"..","pick":"..","market":".."}'
+    )
+
+
+def _parse_array(text: str) -> List[Dict[str, Any]]:
+    """يقرأ مصفوفة JSON من رد الموديل."""
+    match = _JSON_ARRAY.search(text or "")
+    if not match:
+        return []
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+class Enricher:
+    """يكمل التذاكر الناقصة دفعات صغيرة."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        store: MatchStore,
+        cloudflare: CloudflareAIClient,
+        gemini: Optional[GeminiClient] = None,
+    ) -> None:
+        self.settings = settings
+        self.store = store
+        self.cloudflare = cloudflare
+        self.gemini = gemini
+
+    async def _evidence(self, rows: Sequence[Dict[str, Any]]) -> Dict[int, str]:
+        """بحث ويب مجاني لكل سجل يحتاج تاريخاً أو اسماً غير مؤكد."""
+        out: Dict[int, str] = {}
+        if not self.gemini:
+            return out
+        for row in rows[:_SEARCH_ROWS]:
+            home = row.get("home") or ""
+            away = row.get("away") or ""
+            if not (home or away):
+                continue
+            query = " ".join(part for part in (home, "vs", away, row.get("date", "")) if part)
+            try:
+                result = await self.gemini.search_external(query.strip())
+            except Exception as exc:  # noqa: BLE001 - البحث لا يُسقط الإكمال
+                logger.warning("تعذر بحث الإكمال: %s", type(exc).__name__)
+                continue
+            if result.get("ok") and result.get("text"):
+                out[int(row["id"])] = str(result["text"])
+        return out
+
+    async def fill(self, limit: int = 18) -> Dict[str, int]:
+        """يكمل حتى ``limit`` سجلاً ويعيد عدد ما تم إصلاحه."""
+        pending = self.store.needs_work(limit=limit)
+        result = {"checked": len(pending), "fixed": 0, "skipped": 0}
+        if not pending:
+            return result
+        if not self.cloudflare.configured:
+            return result
+
+        for start in range(0, len(pending), BATCH):
+            batch = pending[start : start + BATCH]
+            evidence = await self._evidence(batch)
+            answer = await self.cloudflare.complete(
+                _prompt(batch, evidence), max_tokens=900
+            )
+            if not answer:
+                result["skipped"] += len(batch)
+                continue
+            fixes = {int(item.get("id", 0)): item for item in _parse_array(answer)}
+            for row in batch:
+                fix = fixes.get(int(row["id"]))
+                if not fix:
+                    result["skipped"] += 1
+                    continue
+                fields = self._accept(row, fix)
+                if not fields:
+                    result["skipped"] += 1
+                    continue
+                self.store.apply_fix(int(row["id"]), fields)
+                result["fixed"] += 1
+        return result
+
+    @staticmethod
+    def _accept(row: Dict[str, Any], fix: Dict[str, Any]) -> Dict[str, str]:
+        """يقبل التصحيح فقط إن كان اسماً إنجليزياً غير فارغ."""
+        out: Dict[str, str] = {}
+        for name in ("date", "time", "pick", "market"):
+            value = str(fix.get(name) or "").strip()
+            if value and not str(row.get(name) or "").strip():
+                if name == "date" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                    continue
+                if name == "time" and not re.fullmatch(r"\d{1,2}:\d{2}", value):
+                    continue
+                out[name] = value
+        league = str(fix.get("league") or "").strip()
+        if league and not str(row.get("league") or "").strip():
+            out["league"] = canonical_league(league)
+        country = str(fix.get("country") or "").strip()
+        if country and not str(row.get("country") or "").strip():
+            out["country"] = country
+        for name in ("home", "away"):
+            value = str(fix.get(name) or "").strip()
+            current = str(row.get(name) or "").strip()
+            if not value or value == current:
+                continue
+            if not re.search(r"[A-Za-z]", value):
+                continue
+            canonical, _known = canonical_team(value)
+            if canonical:
+                out[name] = canonical
+        if not out:
+            return {}
+        # لا نعلّم الصف كمُصحَّح إلا إذا اكتملت الحقول المطلوبة
+        merged_ok = all(
+            (str(row.get(name) or "").strip() or out.get(name))
+            for name in ("date", "home", "away", "pick")
+        )
+        if not merged_ok:
+            return {}
+        out.pop("note", None)
+        return out
+
+
+__all__ = ["Enricher"]

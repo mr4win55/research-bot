@@ -21,10 +21,11 @@ from app.formatting import (
 from app.handlers.callbacks import CallbacksMixin
 from app.handlers.commands import CommandsMixin
 from app.handlers.messages import MessagesMixin
+from app.handlers.tickets import TicketsMixin
 logger = logging.getLogger(__name__)
 
 
-class Bot(CommandsMixin, MessagesMixin, CallbacksMixin):
+class Bot(TicketsMixin, CommandsMixin, MessagesMixin, CallbacksMixin):
     """كل معالجات البوت في كائن واحد يحمل خدماته المشتركة."""
 
     async def run_pipeline(

@@ -14,6 +14,8 @@ from app.ai.gemini import GeminiClient
 from app.archive.reader import ArchiveReader
 from app.concurrency import ChatGate
 from app.config import Settings
+from app.matches.service import TicketService
+from app.matches.store import MatchStore
 from app.storage.state import StateManager
 from app.telegram_io import send_text
 
@@ -37,6 +39,8 @@ class HandlerBase:
         self.gemini = gemini
         self.cloudflare = cloudflare
         self.gate = ChatGate()
+        self.match_store = MatchStore(settings)
+        self.tickets = TicketService(settings, self.match_store)
 
     def is_allowed(self, update: Update) -> bool:
         """هل المحادثة ضمن ``ALLOWED_CHAT_ID`` (أو القائمة فارغة)؟"""
