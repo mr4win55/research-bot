@@ -338,7 +338,7 @@ def canonical_team(name: str) -> Tuple[str, bool]:
     if hit:
         return hit, True
     # محاولة مطابقة بدون لاحقة المدينة أو "United"
-    for suffix in (" united", " city", " fc", " club"):
+    for suffix in (" united", " city", " fc", " cf", " club"):
         if key.endswith(suffix) and key[: -len(suffix)] in _ALIAS_INDEX:
             return _ALIAS_INDEX[key[: -len(suffix)]], True
     # حروف لاتينية: نعيد صيغة مرتبة بأحرف كبيرة

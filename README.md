@@ -105,6 +105,59 @@
 أي صف، والتشغيل الثاني لا يغيّر شيئاً. لو تعارض مفتاحان جديدان (صفان
 قديمان لنفس المباراة والتوقع) يُحدَّث `match_key` ويبقى المفتاح القديم.
 
+## تقييم OCR وتبديل النموذج
+
+مسار OCR الحالي: صورة ← `CloudflareAIClient.ocr_image` ← `app/ai/ocr.py`
+← نموذج رؤية Cloudflare (Moondream افتراضياً) ← نص ← محلل التذاكر.
+
+- **ترتيب نماذج**: `CLOUDFLARE_VISION_MODELS` (مفصولة بفواصل). النموذج
+  الأول يُجرّب أولاً، وإن رجع بلا نص يُجرّب التالي.
+- **تبديل عند الضعف**: كل محاولة تُسجّل في `bot_state.db` (`ocr_stats`).
+  إن فشل نموذج نسبة ≥ `OCR_FAILURE_THRESHOLD` بعد 4 محاولات على الأقل،
+  يُنقل إلى آخر الترتيب لبقية اليوم، ويُكتب سطر سجل: «OCR: إنزال نماذج
+  ضعيفة إلى آخر الترتيب اليوم: ...».
+- **حد يومي**: `OCR_DAILY_LIMIT` صورة في اليوم (0 = بلا حد). عند التجاوز
+  يُتخطى OCR ويُسجّل ذلك، والبوت يكمل بلا نص صورة.
+
+### قياس الدقة
+
+```bash
+python scripts/eval_ocr.py
+python scripts/eval_ocr.py --images <مجلد> --ref <مجلد>/reference.jsonl
+python scripts/eval_ocr.py --models <نموذج١>,<نموذج٢> --json --limit 30
+```
+
+المرجع JSONL بجانب الصور:
+
+```json
+{"image":"ticket-01.jpg","expected":{"date":"2026-12-06","time":"13:00",
+ "league":"La Liga","home":"Osasuna","away":"Elche","pick":"U3.5","odds":"1.59"}}
+```
+
+السكربت يشغّل نص OCR عبر نفس محلل التذاكر، ثم يقارن الحقول بنفس قواعد
+`app/matches/accuracy.py`، ويطبع لكل نموذج: الدقة، متوسط الزمن، وneurons
+(تقدير 800 لكل صورة ناجحة). يحتاج `CLOUDFLARE_ACCOUNT_ID` و
+`CLOUDFLARE_AI_TOKEN`؛ بلا مفاتيح يطبع رسالة ويخرج بالرمز 2 — لا أرقام وهمية.
+
+العينة داخل المستودع (`tests/fixtures/ocr`) فيها **صورتان اصطناعيتان**
+لاختبار أن الأداة تعمل، لا لقياس دقة حقيقية. أضف صور قنوات بن وملف
+`reference.jsonl` بنفس الصيغة، ثم شغّل الأمر.
+
+## إثراء JSON الصارم
+
+`/fill` يطلب من الموديل مصفوفة JSON فقط، ويتحقق منها قبل القبول:
+
+1. استخراج أول JSON من الرد (حتى داخل ```)، ثم تحقق من المخطط.
+2. كل عنصر يحتاج `id` رقمياً، والحقول من قائمة مسموحة فقط
+   (`date,time,league,country,home,away,pick,market`)، والقيم نصية.
+3. عند JSON تالف: إعادة محاولة `ENRICH_RETRIES` ثم رفض الدفعة بلا استثناء.
+4. **كاش**: مفتاح `sha256(النص + ترتيب النماذج)` في `bot_state.db`، عمره
+   `ENRICH_CACHE_TTL`.
+5. **حد يومي**: `ENRICH_DAILY_LIMIT`، والباقي يبقى ناقصاً بدل استهلاك الحصة.
+6. **سلسلة بدائل**: Cloudflare (نماذجه بالترتيب) ← Gemini ← مسار بلا AI
+   (خريطة الفرق وحدها). لا انهيار في أي حالة.
+7. ما يقبله الإكمال يبقى محكوماً بقواعد الأدلة القديمة: لا دليل = حقل فارغ.
+
 ## قياس دقة الاستخراج
 
 ```bash
@@ -143,6 +196,13 @@ python scripts/eval_extraction.py --path data/real.jsonl --show-errors
 | `CLOUDFLARE_AI_TOKEN` | ⛔ | فارغ | توكن Workers AI |
 | `CLOUDFLARE_AI_MODEL` | ⛔ | `@cf/zai-org/glm-4.7-flash` | موديل التنسيق |
 | `CLOUDFLARE_FALLBACK_MODELS` | ⛔ | نموذجان | بدائل Cloudflare |
+| `CLOUDFLARE_VISION_MODEL` | ⛔ | `@cf/moondream/moondream3.1-9B-A2B` | نموذج OCR الأساسي |
+| `CLOUDFLARE_VISION_MODELS` | ⛔ | فارغ | ترتيب نماذج OCR مفصولة بفواصل |
+| `OCR_DAILY_LIMIT` | ⛔ | `200` | حد صور OCR اليومي (0 = بلا حد) |
+| `OCR_FAILURE_THRESHOLD` | ⛔ | `0.5` | نسبة فشل تُنزل النموذج لآخر الترتيب |
+| `ENRICH_DAILY_LIMIT` | ⛔ | `60` | حد استدعاءات الإثراء اليومي (0 = بلا حد) |
+| `ENRICH_CACHE_TTL` | ⛔ | `21600` | عمر كاش إجابات الإثراء (ثانية) |
+| `ENRICH_RETRIES` | ⛔ | `1` | إعادات محاولة JSON التالف |
 | `USE_CF_FORMAT` | ⛔ | `1` | تفعيل تنسيق Cloudflare |
 | `ARCHIVE_WEB_AUTO` | ⛔ | `1` | بحث ويب تلقائي بتفاصيل الأرشيف عند نقص نتائجه |
 | `ALLOWED_CHAT_ID` | ⛔ | فارغ = الجميع | معرّفات محادثات مسموحة مفصولة بفواصل |
@@ -223,10 +283,15 @@ app/
   storage/state.py      الحصص، الكاش، الطلبات المعلّقة
   archive/              introspect + scan + index (FTS5) + reader
   ai/                   عميل HTTP مشترك + Gemini + Cloudflare + الطلبات
+  ai/ocr.py             ترتيب نماذج الرؤية والتبديل عند الضعف
+  ai/strictjson.py      استخراج JSON والتحقق منه وإعادة المحاولة
+  matches/accuracy.py   مقارنة الحقول بالقيم الصحيحة
+  matches/ocr_eval.py   تجميع نتائج تقييم OCR
   handlers/             الأوامر، الرسائل، الأزرار، وخط المعالجة
 scripts/bench_search.py مقياس الأداء
 scripts/eval_extraction.py قياس دقة الاستخراج من JSONL
 scripts/manage_aliases.py إدارة الأسماء المستعارة بلا كود
+scripts/eval_ocr.py     تقييم نماذج OCR على صور محلية
 tests/                  اختبارات pytest بلا شبكة
 ```
 
@@ -393,7 +458,7 @@ Bot API لا يقرأ تاريخ القناة، لكنه يعيد الرسالة
 ## الاختبارات
 
 ```bash
-pytest -q          # 109 اختباراً، تعمل بلا إنترنت
+pytest -q          # 132 اختباراً، تعمل بلا إنترنت
 ```
 
 تغطي: تحليل الاستعلام والتجذيع، بحث FTS والترتيب والسياق المجاور والمسار

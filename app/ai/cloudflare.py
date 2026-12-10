@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from app.ai import http as shared_http
+from app.ai.ocr import OCR_NEURONS, OCRRunner
 from app.ai.prompts import EXECUTIVE_ANALYST_SYSTEM_PROMPT, analysis_prompt, formatting_prompt
 from app.config import Settings
 from app.storage.state import StateManager
@@ -143,17 +144,12 @@ class CloudflareAIClient:
             analysis_prompt(query, archive_bundle, ext), max_tokens=1400
         )
 
-    async def ocr_image(
-        self, image_bytes: bytes, mime: str = "image/jpeg"
-    ) -> Optional[str]:
-        """يستخرج نصاً من صورة عبر نموذج رؤية Cloudflare (Moondream)."""
-        if not self.configured or not image_bytes:
-            return None
-        model = getattr(self.settings, "cloudflare_vision_model", "") or "@cf/moondream/moondream3.1-9B-A2B"
-        est_neurons = 800
-        if not await self.state.acan_use_cloudflare(est_neurons):
-            logger.info("تجاوز حد Cloudflare — تخطي OCR")
-            return None
+    async def ocr_with_model(
+        self, model: str, image_bytes: bytes, mime: str = "image/jpeg"
+    ) -> str:
+        """يستدعي نموذج رؤية واحداً ويعيد النص (أو نصاً فارغاً عند الفشل)."""
+        if not self.configured or not image_bytes or not model:
+            return ""
         b64 = base64.b64encode(image_bytes).decode("ascii")
         data_uri = f"data:{mime};base64,{b64}"
         headers = {
@@ -176,18 +172,31 @@ class CloudflareAIClient:
                 },
             )
             if response.status_code != 200:
-                logger.info("CF vision رد %s", response.status_code)
-                return None
+                logger.info("CF vision %s رد %s", model, response.status_code)
+                return ""
             payload = (response.json() or {}).get("result") or {}
-            text = ""
             if isinstance(payload, dict):
-                text = str(payload.get("answer") or payload.get("response") or "").strip()
-            if text:
-                await self.state.arecord_cloudflare_usage(est_neurons)
-            return text or None
+                return str(payload.get("answer") or payload.get("response") or "").strip()
+            return ""
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("CF vision failed: %s", type(exc).__name__)
+            logger.warning("CF vision %s failed: %s", model, type(exc).__name__)
+            return ""
+
+    async def ocr_image(
+        self, image_bytes: bytes, mime: str = "image/jpeg"
+    ) -> Optional[str]:
+        """يستخرج نصاً من صورة عبر نماذج الرؤية بالترتيب (مع تبديل عند الضعف)."""
+        if not self.configured or not image_bytes:
             return None
+        if not await self.state.acan_use_cloudflare(OCR_NEURONS):
+            logger.info("تجاوز حد Cloudflare — تخطي OCR")
+            return None
+        runner = OCRRunner(self.settings, self.state, self.ocr_with_model)
+        result = await runner.run(image_bytes, mime)
+        if result.ok:
+            await self.state.arecord_cloudflare_usage(result.neurons)
+            return result.text
+        return None
 
 
 __all__ = ["CloudflareAIClient", "extract_text"]

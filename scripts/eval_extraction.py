@@ -40,43 +40,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.matches.model import normalize_pick  # noqa: E402
+from app.matches.accuracy import FIELDS, same_field as _same  # noqa: E402
 from app.matches.parse import parse_ticket  # noqa: E402
-from app.matches.teams import (  # noqa: E402
-    canonical_league,
-    canonical_team,
-    name_key,
-)
 
-FIELDS = ("date", "time", "league", "home", "away", "pick", "odds")
 DEFAULT_PATH = ROOT / "tests" / "fixtures" / "messages.jsonl"
-
-
-def _same(field: str, expected: str, actual: str) -> bool:
-    """هل قيمتان متساويتان بعد التوحيد المناسب للحقل؟"""
-    expected = str(expected or "").strip()
-    actual = str(actual or "").strip()
-    if not expected:
-        return False
-    if field in ("home", "away"):
-        a, b = name_key(expected), name_key(actual)
-        if a and b:
-            return a == b
-        return expected.lower() == actual.lower()
-    if field == "league":
-        return canonical_league(expected).lower() == canonical_league(actual).lower()
-    if field == "pick":
-        return normalize_pick(expected) == normalize_pick(actual)
-    if field == "odds":
-        try:
-            return abs(float(expected.replace(",", ".")) - float(actual.replace(",", "."))) < 0.005
-        except ValueError:
-            return False
-    if field == "date":
-        return expected == actual
-    if field == "time":
-        return expected == actual
-    return expected == actual
 
 
 def load_cases(path: Path) -> List[Dict[str, Any]]:

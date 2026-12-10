@@ -29,6 +29,16 @@ def _number(env: Mapping[str, str], name: str, default: int) -> int:
         return default
 
 
+def _ratio(env: Mapping[str, str], name: str, default: float) -> float:
+    """يقرأ نسبة عشرية بين 0 و1، ويعيد الافتراضي عند أي قيمة غير صالحة."""
+    raw = (env.get(name) or "").strip()
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return min(1.0, max(0.0, value))
+
+
 def _flag(env: Mapping[str, str], name: str, default: bool) -> bool:
     """يقرأ مفتاح تشغيل/إيقاف بصيغة ``1`` أو ``0``."""
     raw = (env.get(name) or "").strip()
@@ -119,6 +129,16 @@ class Settings:
     # llama أولاً: يرد نصاً مباشراً، أما موديلات التفكير فترد أحياناً بحقل reasoning
     cloudflare_ai_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     cloudflare_vision_model: str = "@cf/moondream/moondream3.1-9B-A2B"
+    # ترتيب نماذج OCR: الأول أولاً، والتبديل عند الفشل المتكرر
+    cloudflare_vision_models: Tuple[str, ...] = ()
+    # حد يومي لعدد صور OCR (0 = بلا حد)
+    ocr_daily_limit: int = 200
+    # نسبة فشل تُنزل النموذج إلى آخر الترتيب (بعد 4 محاولات على الأقل)
+    ocr_failure_threshold: float = 0.5
+    # إثراء JSON الصارم: حد يومي، عمر كاش، وعدد إعادات المحاولة
+    enrich_daily_limit: int = 60
+    enrich_cache_ttl: int = 6 * 3600
+    enrich_retries: int = 1
     cloudflare_fallback_models: Tuple[str, ...] = (
         "@cf/meta/llama-4-scout-17b-16e-instruct",
         "@cf/openai/gpt-oss-20b",
@@ -152,6 +172,12 @@ class Settings:
     def gemini_models(self) -> Tuple[str, ...]:
         """قائمة موديلات Gemini: الأساسي أولاً ثم البدائل بلا تكرار."""
         models = [self.gemini_model, *self.gemini_fallback_models]
+        return tuple(dict.fromkeys(m for m in models if m))
+
+    @property
+    def vision_models(self) -> Tuple[str, ...]:
+        """ترتيب نماذج OCR: القائمة الصريحة إن وُجدت، وإلا النموذج الأساسي."""
+        models = list(self.cloudflare_vision_models) or [self.cloudflare_vision_model]
         return tuple(dict.fromkeys(m for m in models if m))
 
     @property
@@ -208,6 +234,12 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         cloudflare_vision_model=_text(
             env, "CLOUDFLARE_VISION_MODEL", "@cf/moondream/moondream3.1-9B-A2B"
         ),
+        cloudflare_vision_models=_items(env, "CLOUDFLARE_VISION_MODELS", ""),
+        ocr_daily_limit=max(0, _number(env, "OCR_DAILY_LIMIT", 200)),
+        ocr_failure_threshold=_ratio(env, "OCR_FAILURE_THRESHOLD", 0.5),
+        enrich_daily_limit=max(0, _number(env, "ENRICH_DAILY_LIMIT", 60)),
+        enrich_cache_ttl=max(0, _number(env, "ENRICH_CACHE_TTL", 6 * 3600)),
+        enrich_retries=max(0, _number(env, "ENRICH_RETRIES", 1)),
         cloudflare_fallback_models=_items(
             env,
             "CLOUDFLARE_FALLBACK_MODELS",

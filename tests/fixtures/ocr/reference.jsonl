@@ -1,0 +1,2 @@
+{"image": "ticket-01.png", "expected": {"date": "2026-12-06", "time": "13:00", "league": "La Liga", "home": "Osasuna", "away": "Elche", "pick": "U3.5", "odds": "1.59"}}
+{"image": "ticket-02.png", "expected": {"date": "2026-12-06", "time": "15:30", "league": "La Liga", "home": "Real Madrid", "away": "Barcelona", "pick": "1", "odds": "1.90"}}

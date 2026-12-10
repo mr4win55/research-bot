@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -13,6 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from app.ai.cloudflare import CloudflareAIClient
 from app.ai.gemini import GeminiClient
+from app.ai.strictjson import extract_json, request_json, validate_fixes
 from app.config import Settings
 from app.matches.store import MatchStore
 from app.matches.teams import (
@@ -133,6 +135,24 @@ class Enricher:
         self.cloudflare = cloudflare
         self.gemini = gemini
 
+    def _cache_key(self, prompt: str) -> str:
+        """مفتاح ثابت sha256 للنص + ترتيب النماذج."""
+        models = ",".join(getattr(self.cloudflare, "models", []) or [])
+        return "enrich:" + hashlib.sha256(f"{models}\n{prompt}".encode("utf-8")).hexdigest()
+
+    async def _ask(self, prompt: str) -> Optional[str]:
+        """يسأل Cloudflare أولاً، ثم Gemini، ثم يعيد ``None`` (مسار بلا AI)."""
+        text = await self.cloudflare.complete(prompt, max_tokens=900)
+        if text:
+            return text
+        if self.gemini is not None and getattr(self.gemini, "configured", False):
+            logger.info("إثراء: تحويل إلى Gemini بعد فشل Cloudflare")
+            try:
+                return await self.gemini.complete(prompt)
+            except Exception as exc:  # noqa: BLE001 - البديل لا يُسقط الإثراء
+                logger.warning("فشل بديل Gemini في الإثراء: %s", type(exc).__name__)
+        return None
+
     async def _evidence(self, rows: Sequence[Dict[str, Any]]) -> Dict[int, str]:
         """بحث ويب مجاني لكل سجل في الدفعة، لا أول أربعة فقط."""
         out: Dict[int, str] = {}
@@ -168,6 +188,48 @@ class Enricher:
             if texts:
                 out[int(row["id"])] = "\n".join(texts)
         return out
+
+    async def state_can_enrich(self) -> bool:
+        """هل ما زال ضمن حد الإثراء اليومي؟ (بلا حالة = نعم)"""
+        state = getattr(self.cloudflare, "state", None)
+        if state is None:
+            return True
+        try:
+            return await state.acan_use_enrich(self.settings.enrich_daily_limit)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("تعذر فحص حد الإثراء: %s", type(exc).__name__)
+            return True
+
+    async def _record_call(self) -> None:
+        """يسجّل استدعاء إثراء واحداً."""
+        state = getattr(self.cloudflare, "state", None)
+        if state is None:
+            return
+        try:
+            await state.arecord_enrich_call()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("تعذر تسجيل استدعاء الإثراء: %s", type(exc).__name__)
+
+    async def _cache_get(self, key: str) -> Optional[str]:
+        """إجابة إثراء مخزّنة إن وُجدت."""
+        state = getattr(self.cloudflare, "state", None)
+        if state is None:
+            return None
+        try:
+            return await state.aget_enrich_cache(key, self.settings.enrich_cache_ttl)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("تعذر قراءة كاش الإثراء: %s", type(exc).__name__)
+            return None
+
+    async def _cache_put(self, key: str, text: str) -> None:
+        """يخزّن إجابة إثراء صالحة."""
+        state = getattr(self.cloudflare, "state", None)
+        if state is None:
+            return
+        try:
+            await state.asave_enrich_cache(key, text, self.settings.enrich_cache_ttl)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("تعذر حفظ كاش الإثراء: %s", type(exc).__name__)
 
     async def fill(self, limit: int = 18) -> Dict[str, int]:
         """يكمل حتى ``limit`` سجلاً ويعيد عدد ما تم إصلاحه."""
@@ -210,14 +272,38 @@ class Enricher:
 
         for start in range(0, len(pending), BATCH):
             batch = pending[start : start + BATCH]
+            # حد يومي للإثراء: الباقي يبقى ناقصاً بدل استهلاك الحصة كلها
+            if not await self.state_can_enrich():
+                result["skipped"] += len(pending) - start
+                logger.info("تجاوز حد الإثراء اليومي — إكمال بلا AI")
+                break
             evidence = await self._evidence(batch)
-            answer = await self.cloudflare.complete(
-                _prompt(batch, evidence), max_tokens=900
-            )
-            if not answer:
+            prompt = _prompt(batch, evidence)
+            allowed = [int(row["id"]) for row in batch]
+            cache_key = self._cache_key(prompt)
+            items: List[Dict[str, Any]] = []
+            cached = await self._cache_get(cache_key)
+            if cached:
+                items = validate_fixes(extract_json(cached), allowed)
+                logger.info("إثراء: إجابة من الكاش (%d سجل)", len(items))
+            if not items:
+                items, error = await request_json(
+                    self._ask,
+                    prompt,
+                    retries=self.settings.enrich_retries,
+                    allowed_ids=allowed,
+                )
+                await self._record_call()
+                if items:
+                    await self._cache_put(
+                        cache_key, json.dumps(items, ensure_ascii=False)
+                    )
+                elif error:
+                    logger.info("إثراء: لا JSON صالح (%s) — تخطي الدفعة", error)
+            if not items:
                 result["skipped"] += len(batch)
                 continue
-            fixes = {int(item.get("id", 0)): item for item in _parse_array(answer)}
+            fixes = {int(item["id"]): item for item in items}
             for row in batch:
                 fix = fixes.get(int(row["id"]))
                 if not fix:

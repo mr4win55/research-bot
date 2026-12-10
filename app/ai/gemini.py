@@ -125,6 +125,13 @@ class GeminiClient:
                 logger.warning("Gemini model %s error: %s", model, type(exc).__name__)
         return None, [], last_error
 
+    async def complete(self, prompt: str, temperature: float = 0.2) -> Optional[str]:
+        """نص خام من Gemini (بديل الإثراء عند فشل Cloudflare)."""
+        text, _sources, _error = await self._call(
+            prompt, use_search=False, temperature=temperature
+        )
+        return text
+
     async def search_external(self, query: str) -> Dict[str, Any]:
         """بحث خارجي مجاني موثّق مع كاش 6 ساعات (افتراضياً).
 

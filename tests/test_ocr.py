@@ -1,0 +1,229 @@
+"""اختبارات تشغيل OCR: الترتيب، التبديل عند الضعف، والحد اليومي."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Dict, List
+
+from app.ai.cloudflare import CloudflareAIClient
+from app.ai.ocr import OCRRunner
+from app.config import Settings
+from app.storage.state import StateManager
+
+MODEL_A = "@cf/test/vision-a"
+MODEL_B = "@cf/test/vision-b"
+
+
+class FakeCaller:
+    """بديل الشبكة: يعيد نصاً حسب النموذج ويسجّل الاستدعاءات."""
+
+    def __init__(self, answers: Dict[str, str]) -> None:
+        self.answers = answers
+        self.calls: List[str] = []
+
+    async def __call__(self, model: str, data: bytes, mime: str) -> str:
+        self.calls.append(model)
+        return self.answers.get(model, "")
+
+
+def _settings(settings: Settings, **changes: object) -> Settings:
+    base = dict(cloudflare_vision_models=(MODEL_A, MODEL_B))
+    base.update(changes)
+    return settings.replace(**base)
+
+
+def test_first_model_wins(settings: Settings) -> None:
+    """النموذج الأول إن نجح لا نستدعي الثاني."""
+    state = StateManager(settings)
+    caller = FakeCaller({MODEL_A: "OSASUNA VS ELCHE"})
+    runner = OCRRunner(_settings(settings), state, caller)
+    try:
+        result = asyncio.run(runner.run(b"img"))
+        assert result.ok and result.model == MODEL_A
+        assert caller.calls == [MODEL_A]
+        stats = state.ocr_stats()
+        assert stats[MODEL_A]["attempts"] == 1
+        assert stats[MODEL_A]["failures"] == 0
+    finally:
+        state.close()
+
+
+def test_falls_back_to_second_model(settings: Settings) -> None:
+    """فشل الأول ينتقل إلى الثاني ويسجّل الفشل."""
+    state = StateManager(settings)
+    caller = FakeCaller({MODEL_B: "REAL MADRID VS BARCELONA"})
+    runner = OCRRunner(_settings(settings), state, caller)
+    try:
+        result = asyncio.run(runner.run(b"img"))
+        assert result.model == MODEL_B
+        assert caller.calls == [MODEL_A, MODEL_B]
+        stats = state.ocr_stats()
+        assert stats[MODEL_A]["failures"] == 1
+        assert stats[MODEL_B]["failures"] == 0
+    finally:
+        state.close()
+
+
+def test_weak_model_is_demoted(settings: Settings) -> None:
+    """نموذج يفشل 4 مرات يُنقل إلى آخر الترتيب."""
+    local = _settings(settings)
+    state = StateManager(local)
+    try:
+        for _ in range(4):
+            state.record_ocr_attempt(MODEL_A, ok=False)
+        runner = OCRRunner(local, state, FakeCaller({}))
+        assert asyncio.run(runner.order()) == [MODEL_B, MODEL_A]
+    finally:
+        state.close()
+
+
+def test_strong_model_keeps_order(settings: Settings) -> None:
+    """فشل واحد من أربع لا يُنزل النموذج."""
+    local = _settings(settings)
+    state = StateManager(local)
+    try:
+        for index in range(4):
+            state.record_ocr_attempt(MODEL_A, ok=index > 0)
+        runner = OCRRunner(local, state, FakeCaller({}))
+        assert asyncio.run(runner.order()) == [MODEL_A, MODEL_B]
+    finally:
+        state.close()
+
+
+def test_daily_limit_stops_ocr(settings: Settings) -> None:
+    """الحد اليومي يمنع أي استدعاء جديد."""
+    local = _settings(settings, ocr_daily_limit=1)
+    state = StateManager(local)
+    caller = FakeCaller({MODEL_A: "text"})
+    try:
+        state.record_ocr_attempt(MODEL_A, ok=True)
+        result = asyncio.run(OCRRunner(local, state, caller).run(b"img"))
+        assert result.error == "daily_limit"
+        assert caller.calls == []
+    finally:
+        state.close()
+
+
+def test_all_models_failing_does_not_raise(settings: Settings) -> None:
+    """فشل كل النماذج يعيد خطأ واضحاً بلا استثناء."""
+    state = StateManager(settings)
+    try:
+        result = asyncio.run(OCRRunner(_settings(settings), state, FakeCaller({})).run(b"img"))
+        assert result.error == "all_failed"
+        assert result.text == ""
+    finally:
+        state.close()
+
+
+def test_empty_image_is_rejected(settings: Settings) -> None:
+    """صورة فارغة لا تستهلك أي نموذج."""
+    state = StateManager(settings)
+    caller = FakeCaller({MODEL_A: "text"})
+    try:
+        result = asyncio.run(OCRRunner(_settings(settings), state, caller).run(b""))
+        assert result.error == "empty_image"
+        assert caller.calls == []
+    finally:
+        state.close()
+
+
+def test_unconfigured_client_returns_none(settings: Settings) -> None:
+    """بلا مفاتيح Cloudflare لا يحدث أي اتصال."""
+    state = StateManager(settings)
+    try:
+        client = CloudflareAIClient(settings, state)
+        assert client.configured is False
+        assert asyncio.run(client.ocr_image(b"img")) is None
+    finally:
+        state.close()
+
+
+def test_vision_models_order_from_settings(settings: Settings) -> None:
+    """ترتيب النماذج من الإعدادات بلا تكرار."""
+    local = settings.replace(
+        cloudflare_vision_model=MODEL_B,
+        cloudflare_vision_models=(MODEL_A, MODEL_B),
+    )
+    assert local.vision_models == (MODEL_A, MODEL_B)
+    assert settings.replace(cloudflare_vision_models=()).vision_models == (
+        settings.cloudflare_vision_model,
+    )
+
+
+def test_eval_scores_perfect_ocr_text() -> None:
+    """نص OCR كامل يُطابق المرجع بالكامل (بلا شبكة)."""
+    from app.matches.ocr_eval import ModelScore, add_case_result, percent
+
+    expected = {
+        "date": "2026-12-06",
+        "time": "13:00",
+        "league": "La Liga",
+        "home": "Osasuna",
+        "away": "Elche",
+        "pick": "U3.5",
+        "odds": "1.59",
+    }
+    text = (
+        "FOOTBALL . SPAIN . LA LIGA\n"
+        "06.12.2026 (13:00)\n"
+        "OSASUNA CF VS ELCHE CF\n"
+        "TOTAL 3.5 UNDER 1.59"
+    )
+    result = ModelScore(model="fake")
+    add_case_result(result, text, expected, "case-1", 120)
+    assert result.total == 7
+    assert result.ok == 7
+    assert result.accuracy == 1.0
+    assert percent(result.ok, result.total) == "100.0%"
+
+
+def test_eval_marks_missing_fields_as_errors() -> None:
+    """نص ناقص أو مشوّه يُحسب خطأً صريحاً، بلا تجميل."""
+    from app.matches.ocr_eval import ModelScore, add_case_result
+
+    expected = {"home": "Osasuna", "away": "Elche", "pick": "U3.5"}
+    result = ModelScore(model="fake")
+    add_case_result(result, "OSASUNA VS SOMETHING", expected, "case-2", 50)
+    result2 = ModelScore(model="empty")
+    add_case_result(result2, "", expected, "case-3", 0)
+    assert result.ok < 3
+    assert result2.ok == 0
+    assert result2.empty == 1
+
+
+def test_reference_fixtures_load() -> None:
+    """المرجع والصور داخل المستودع صالحان."""
+    from pathlib import Path
+
+    from app.matches.ocr_eval import load_reference
+
+    base = Path(__file__).parent / "fixtures" / "ocr"
+    cases = load_reference(base / "reference.jsonl")
+    assert len(cases) == 2
+    assert all(case.image.exists() for case in cases)
+    assert cases[0].expected["home"] == "Osasuna"
+
+
+def test_client_wires_runner_with_configured_models(settings: Settings) -> None:
+    """مسار الإنتاج الحقيقي: ocr_image يستخدم ترتيب النماذج ويحفظ الإحصاء."""
+    local = settings.replace(
+        cloudflare_account_id="account",
+        cloudflare_ai_token="token",
+        cloudflare_vision_models=(MODEL_B,),
+    )
+    state = StateManager(local)
+    calls: List[str] = []
+
+    async def fake(model: str, data: bytes, mime: str) -> str:
+        calls.append(model)
+        return "REAL MADRID VS BARCELONA"
+
+    try:
+        client = CloudflareAIClient(local, state)
+        client.ocr_with_model = fake  # type: ignore[assignment]
+        assert asyncio.run(client.ocr_image(b"img")) == "REAL MADRID VS BARCELONA"
+        assert calls == [MODEL_B]
+        assert state.ocr_stats()[MODEL_B]["attempts"] == 1
+        assert state.get_quota_summary()["cf_neurons"] == 800
+    finally:
+        state.close()

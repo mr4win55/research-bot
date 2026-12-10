@@ -67,6 +67,21 @@ class StateManager:
                 "CREATE TABLE IF NOT EXISTS analysis_cache (akey TEXT PRIMARY KEY, text TEXT NOT NULL, "
                 "created_at INTEGER NOT NULL)"
             )
+            # إحصاءات OCR لكل نموذج في اليوم (للتبديل عند الضعف)
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS ocr_stats (day_key TEXT NOT NULL, model TEXT NOT NULL, "
+                "attempts INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, "
+                "neurons INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day_key, model))"
+            )
+            # حد الإثراء اليومي وكاش إجابات JSON
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS enrich_usage (day_key TEXT PRIMARY KEY, "
+                "calls INTEGER NOT NULL DEFAULT 0)"
+            )
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS enrich_cache (ekey TEXT PRIMARY KEY, "
+                "text TEXT NOT NULL, created_at INTEGER NOT NULL)"
+            )
             self._conn.commit()
 
     def close(self) -> None:
@@ -219,6 +234,109 @@ class StateManager:
             )
             self._conn.commit()
 
+    # ------------------------------------------------------------------ OCR
+    def record_ocr_attempt(self, model: str, ok: bool, neurons: int = 0) -> None:
+        """يسجّل محاولة OCR لنموذج: نجاح/فشل وعدد neurons التقديري."""
+        with self._lock:
+            assert self._conn is not None
+            day, _ = self._row(self._conn)
+            self._conn.execute(
+                "INSERT INTO ocr_stats (day_key, model, attempts, failures, neurons) "
+                "VALUES (?,?,1,?,?)"
+                " ON CONFLICT(day_key, model) DO UPDATE SET attempts=attempts+1, "
+                "failures=failures+excluded.failures, neurons=neurons+excluded.neurons",
+                (day, model, 0 if ok else 1, max(0, int(neurons))),
+            )
+            self._conn.commit()
+
+    def ocr_stats(self, day_key: str = "") -> Dict[str, Dict[str, int]]:
+        """إحصاءات OCR لليوم: ``{model: {attempts, failures, neurons}}``."""
+        with self._lock:
+            assert self._conn is not None
+            day = day_key or self._keys()[0]
+            rows = self._conn.execute(
+                "SELECT model, attempts, failures, neurons FROM ocr_stats WHERE day_key=?",
+                (day,),
+            ).fetchall()
+        return {
+            str(row["model"]): {
+                "attempts": int(row["attempts"]),
+                "failures": int(row["failures"]),
+                "neurons": int(row["neurons"]),
+            }
+            for row in rows
+        }
+
+    def ocr_attempts_today(self) -> int:
+        """عدد محاولات OCR اليوم (كل النماذج)."""
+        with self._lock:
+            assert self._conn is not None
+            day = self._keys()[0]
+            row = self._conn.execute(
+                "SELECT COALESCE(SUM(attempts),0) FROM ocr_stats WHERE day_key=?", (day,)
+            ).fetchone()
+        return int(row[0] or 0)
+
+    def can_use_ocr(self, limit: int) -> bool:
+        """هل ما زال ضمن حد صور OCR اليومي؟ (0 = بلا حد)"""
+        if limit <= 0:
+            return True
+        return self.ocr_attempts_today() < limit
+
+    # --------------------------------------------------------------- إثراء
+    def enrich_calls_today(self) -> int:
+        """عدد استدعاءات الإثراء اليوم."""
+        with self._lock:
+            assert self._conn is not None
+            day, _ = self._row(self._conn)
+            row = self._conn.execute(
+                "SELECT calls FROM enrich_usage WHERE day_key=?", (day,)
+            ).fetchone()
+        return int(row[0] or 0) if row else 0
+
+    def can_use_enrich(self, limit: int) -> bool:
+        """هل ما زال ضمن حد الإثراء اليومي؟ (0 = بلا حد)"""
+        if limit <= 0:
+            return True
+        return self.enrich_calls_today() < limit
+
+    def record_enrich_call(self) -> None:
+        """يسجّل استدعاء إثراء واحداً (حتى لو فشل)."""
+        with self._lock:
+            assert self._conn is not None
+            day, _ = self._row(self._conn)
+            self._conn.execute(
+                "INSERT INTO enrich_usage (day_key, calls) VALUES (?,1) "
+                "ON CONFLICT(day_key) DO UPDATE SET calls=calls+1",
+                (day,),
+            )
+            self._conn.commit()
+
+    def get_enrich_cache(self, key: str, ttl: int) -> Optional[str]:
+        """يعيد إجابة إثراء مخزّنة إن لم ينتهِ عمرها."""
+        with self._lock:
+            assert self._conn is not None
+            row = self._conn.execute(
+                "SELECT text, created_at FROM enrich_cache WHERE ekey=?", (key,)
+            ).fetchone()
+        if row and _now() - row["created_at"] <= max(0, ttl):
+            return row["text"]
+        return None
+
+    def save_enrich_cache(self, key: str, text: str, ttl: int) -> None:
+        """يخزّن إجابة إثراء ويحذف المنتهية."""
+        with self._lock:
+            assert self._conn is not None
+            self._conn.execute(
+                "DELETE FROM enrich_cache WHERE created_at < ?",
+                (int(_now()) - max(0, ttl),),
+            )
+            self._conn.execute(
+                "INSERT OR REPLACE INTO enrich_cache (ekey, text, created_at) VALUES (?,?,?)",
+                (key, text, int(_now())),
+            )
+            self._conn.commit()
+
     # -------------------------------------------------------- طلبات معلّقة
     def save_pending(self, token: str, chat_id: int, query: str) -> None:
         """يحفظ طلب بحث خارجي بانتظار ضغط الزر (صلاحية 900 ثانية)."""
@@ -277,6 +395,27 @@ class StateManager:
 
     async def asave_analysis_cache(self, key: str, text: str) -> None:
         await run_db(self.save_analysis_cache, key, text)
+
+    async def arecord_ocr_attempt(self, model: str, ok: bool, neurons: int = 0) -> None:
+        await run_db(self.record_ocr_attempt, model, ok, neurons)
+
+    async def aocr_stats(self) -> Dict[str, Dict[str, int]]:
+        return await run_db(self.ocr_stats)
+
+    async def acan_use_ocr(self, limit: int) -> bool:
+        return await run_db(self.can_use_ocr, limit)
+
+    async def acan_use_enrich(self, limit: int) -> bool:
+        return await run_db(self.can_use_enrich, limit)
+
+    async def arecord_enrich_call(self) -> None:
+        await run_db(self.record_enrich_call)
+
+    async def aget_enrich_cache(self, key: str, ttl: int) -> Optional[str]:
+        return await run_db(self.get_enrich_cache, key, ttl)
+
+    async def asave_enrich_cache(self, key: str, text: str, ttl: int) -> None:
+        await run_db(self.save_enrich_cache, key, text, ttl)
 
     async def asave_pending(self, token: str, chat_id: int, query: str) -> None:
         await run_db(self.save_pending, token, chat_id, query)
