@@ -356,7 +356,7 @@ def _ticket_from_segment(
         return None
     if not date and not pick:
         return None
-    if not pick and not odds:
+    if not pick:
         return None
 
     home_en, home_known = canonical_team(home)
