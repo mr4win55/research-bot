@@ -11,6 +11,7 @@ from typing import Any, Optional
 from telegram import Message, Update
 from telegram.ext import ContextTypes
 
+from app.archive.restore import pin_backup
 from app.concurrency import run_db
 from app.config import IMPORT_EXT, MAX_DOWNLOAD
 from app.handlers.base import HandlerBase
@@ -122,6 +123,8 @@ class MessagesMixin(HandlerBase):
 
         if silent:
             if status in ("db", "txt"):
+                # تثبيت النسخة يجعل البوت يستعيدها تلقائياً بعد كل نشر
+                await pin_backup(context.bot, message)
                 for chat in self.settings.allowed_chat_ids:
                     try:
                         await context.bot.send_message(

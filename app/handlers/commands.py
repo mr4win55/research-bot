@@ -50,7 +50,10 @@ class CommandsMixin(HandlerBase):
             f"Cloudflare: {'مفعّل' if self.cloudflare.configured else 'غير مضبوط'}\n"
             f"• البحث المجاني في الويب: {'مفعّل' if self.settings.web_search_enabled else 'مغلق'}\n"
             f"• التنسيق الذكي: {'مفعّل' if self.settings.use_cf_format else 'مغلق'} | "
-            f"نسخة أرشيف مستوردة: {'نعم' if has_backup else 'لا'}",
+            f"نسخة أرشيف مستوردة: {'نعم' if has_backup else 'لا'}\n"
+            f"• استعادة تلقائية من القناة: "
+            f"{self.settings.archive_auto_restore and 'مفعّلة' or 'مغلقة'}"
+            + (f" — {self.archive.last_restore}" if self.archive.last_restore else ""),
         )
 
     async def cmd_diag(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

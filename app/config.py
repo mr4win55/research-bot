@@ -89,6 +89,8 @@ class Settings:
     archive_web_auto: bool = True
     web_search_enabled: bool = True
     web_result_limit: int = 6
+    # استعادة النسخة المثبتة في قناة الأرشيف عند كل تشغيل
+    archive_auto_restore: bool = True
     cf_daily_neuron_limit: int = 10000
     # حد Gemini المجاني الحقيقي: 20 طلباً يومياً لكل موديل
     gemini_daily_req_limit: int = 20
@@ -166,6 +168,7 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         archive_web_auto=_flag(env, "ARCHIVE_WEB_AUTO", True),
         web_search_enabled=_flag(env, "WEB_SEARCH", True),
         web_result_limit=max(1, _number(env, "WEB_RESULT_LIMIT", 6)),
+        archive_auto_restore=_flag(env, "ARCHIVE_AUTO_RESTORE", True),
         cf_daily_neuron_limit=_number(env, "CF_DAILY_NEURON_LIMIT", 10000),
         gemini_daily_req_limit=_number(env, "GEMINI_DAILY_REQ_LIMIT", 20),
         gemini_monthly_req_limit=_number(env, "GEMINI_MONTHLY_REQ_LIMIT", 500),

@@ -32,6 +32,9 @@ services:
         sync: false
       - key: USE_CF_FORMAT
         value: "1"
+      # استعادة النسخة المثبتة في قناة الأرشيف بعد كل نشر (القرص المجاني يضيع)
+      - key: ARCHIVE_AUTO_RESTORE
+        value: "1"
       # بحث ويب مجاني بلا مفاتيح (Google News / Bing / ويكيبيديا)
       - key: WEB_SEARCH
         value: "1"

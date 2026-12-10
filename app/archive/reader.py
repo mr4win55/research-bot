@@ -57,6 +57,8 @@ class ArchiveReader:
         self._lock = threading.RLock()
         self._warned_readonly = False
         self.last_mode = "none"
+        # نتيجة آخر محاولة استعادة تلقائية (يعرضها /status)
+        self.last_restore = ""
         os.makedirs(settings.import_dir, exist_ok=True)
         parent = os.path.dirname(self.db_path)
         if parent:

@@ -30,6 +30,7 @@ from app.ai import http as shared_http
 from app.ai.cloudflare import CloudflareAIClient
 from app.ai.gemini import GeminiClient
 from app.archive.reader import ArchiveReader
+from app.archive.restore import restore_from_channel
 from app.config import Settings, load_settings
 from app.handlers.bot import Bot
 from app.storage.state import StateManager
@@ -112,9 +113,16 @@ def build_application(settings: Optional[Settings] = None) -> Application:
         await shared_http.close_client()
         services.close()
 
+    async def _on_startup(application: Application) -> None:
+        """يستعيد آخر نسخة أرشيف مثبتة في القناة بعد كل نشر."""
+        note = await restore_from_channel(application.bot, settings, services.archive)
+        services.archive.last_restore = note
+        logger.info("استعادة الأرشيف: %s", note)
+
     app = (
         Application.builder()
         .token(settings.telegram_bot_token)
+        .post_init(_on_startup)
         .post_shutdown(_post_shutdown)
         .build()
     )
