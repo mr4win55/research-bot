@@ -13,6 +13,7 @@ import re
 import unicodedata
 from typing import Optional, Tuple
 
+from app.matches import aliases as alias_table
 from app.text import norm
 
 # كلمات نزيلها من بداية الاسم قبل المطابقة
@@ -304,17 +305,8 @@ def _fold(text: str) -> str:
 
 
 def _key(name: str) -> str:
-    """يطبّع اسماً للمقارنة: بلا تشكيل ولا رموز ولا كلمات نادي/FC."""
-    text = norm(_fold(name or "")).replace("&", " و ")
-    text = _PUNCT.sub(" ", text)
-    text = _SPACES.sub(" ", text).strip()
-    for noise in _NOISE:
-        if text == noise:
-            return ""
-        if text.startswith(noise + " "):
-            text = text[len(noise) + 1 :].strip()
-    words = [word for word in text.split() if word not in _CONNECTORS]
-    return " ".join(words)
+    """يطبّع اسماً للمقارنة (نفس مفتاح جدول الأسماء المستعارة)."""
+    return alias_table.alias_key(name)
 
 
 def _build_index() -> None:
@@ -338,6 +330,10 @@ def canonical_team(name: str) -> Tuple[str, bool]:
     key = _key(name)
     if not key:
         return "", False
+    # المصدر الأول: بذرة aliases.json ثم تجاوزات جدول aliases في matches.db
+    record = alias_table.resolve("team", name)
+    if record is not None:
+        return record.name, True
     hit = _ALIAS_INDEX.get(key)
     if hit:
         return hit, True
@@ -386,6 +382,9 @@ def canonical_country(name: str) -> str:
     key = _key(name)
     if not key:
         return ""
+    record = alias_table.resolve("country", name)
+    if record is not None:
+        return record.name
     for canonical, aliases in _COUNTRIES.items():
         if key == _key(canonical) or key in {_key(a) for a in aliases}:
             return canonical
@@ -397,6 +396,9 @@ def canonical_league(name: str) -> str:
     key = _key(name)
     if not key:
         return ""
+    record = alias_table.resolve("league", name)
+    if record is not None:
+        return record.name
     for canonical, aliases in _LEAGUES.items():
         if key == _key(canonical) or key in {_key(a) for a in aliases}:
             return canonical
@@ -416,12 +418,12 @@ def team_aliases(name: str) -> Tuple[str, ...]:
     """يعيد كل صيغ اسم الفريق (عربية ولاتينية) للمطابقة في نص عربي."""
     _build_index()
     canonical, _known = canonical_team(name)
-    aliases = [canonical.lower()] if canonical else []
+    found = list(alias_table.aliases_for("team", canonical or name))
     for key, value in _TEAMS.items():
         if value == canonical or key == canonical:
-            aliases.extend(alias.lower() for alias in _TEAMS[key])
+            found.extend(_TEAMS[key])
             break
-    return tuple(dict.fromkeys(a for a in aliases if a))
+    return tuple(dict.fromkeys(a.lower() for a in found if a))
 
 
 def known_team(name: str) -> Optional[str]:

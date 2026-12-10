@@ -1,0 +1,2835 @@
+{
+ "version": 1,
+ "teams": [
+  {
+   "id": "real-madrid",
+   "name": "Real Madrid",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Real Madrid",
+    "real madrid",
+    "real madrid cf",
+    "rmcf",
+    "الريال",
+    "ريال",
+    "ريال مدريد",
+    "ريال مدريدى"
+   ]
+  },
+  {
+   "id": "barcelona",
+   "name": "Barcelona",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Barcelona",
+    "barca",
+    "barcelona",
+    "barcelone",
+    "barça",
+    "fc barcelona",
+    "البارسا",
+    "بارسلونا",
+    "برسا",
+    "برشا",
+    "برشلونة",
+    "برشلونه"
+   ]
+  },
+  {
+   "id": "atletico-madrid",
+   "name": "Atletico Madrid",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Atletico Madrid",
+    "atleti",
+    "atletico madrid",
+    "atlético madrid",
+    "أتلتيكو مدريد",
+    "اتلتيكو",
+    "اتلتيكو مدريد",
+    "اتليتيكو مدريد"
+   ]
+  },
+  {
+   "id": "peru",
+   "name": "Peru",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Peru",
+    "perou",
+    "peru",
+    "pérou",
+    "بيرو"
+   ]
+  },
+  {
+   "id": "panama",
+   "name": "Panama",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Panama",
+    "panama",
+    "panamá",
+    "بنما"
+   ]
+  },
+  {
+   "id": "athletic-bilbao",
+   "name": "Athletic Bilbao",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Athletic Bilbao",
+    "athletic bilbao",
+    "athletic club",
+    "اتلتيك بلباو",
+    "اتلتيك بيلباو"
+   ]
+  },
+  {
+   "id": "real-sociedad",
+   "name": "Real Sociedad",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Real Sociedad",
+    "real sociedad",
+    "ريال سوسيداد"
+   ]
+  },
+  {
+   "id": "real-betis",
+   "name": "Real Betis",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Real Betis",
+    "betis",
+    "real betis",
+    "real betis balompie",
+    "real betis balompié",
+    "ريال بيتيس"
+   ]
+  },
+  {
+   "id": "sevilla",
+   "name": "Sevilla",
+   "country": "CHAMPIONNAT D'ÉCOSSE",
+   "league": "PREMI",
+   "aliases": [
+    "Sevilla",
+    "sevilla",
+    "sevilla fc",
+    "seville",
+    "séville",
+    "إشبيلية",
+    "اشبيلية"
+   ]
+  },
+  {
+   "id": "malaga",
+   "name": "Malaga",
+   "country": "CHAMPIONNAT D'ÉCOSSE",
+   "league": "PREMI",
+   "aliases": [
+    "Malaga",
+    "malaga",
+    "málaga",
+    "مالقا"
+   ]
+  },
+  {
+   "id": "basel",
+   "name": "Basel",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Basel",
+    "bale",
+    "basel",
+    "bâle",
+    "بازل"
+   ]
+  },
+  {
+   "id": "sassuolo",
+   "name": "Sassuolo",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Sassuolo",
+    "sassuolo",
+    "sassuolo calcio",
+    "ساسولو"
+   ]
+  },
+  {
+   "id": "venezia",
+   "name": "Venezia",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Venezia",
+    "unione venezia",
+    "venezia",
+    "فينيسيا"
+   ]
+  },
+  {
+   "id": "esteghlal",
+   "name": "Esteghlal",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Esteghlal",
+    "esteghlal",
+    "استقلال"
+   ]
+  },
+  {
+   "id": "neftchi",
+   "name": "Neftchi",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Neftchi",
+    "neftchi",
+    "neftchi baku",
+    "neftchi fergana",
+    "نفتسي"
+   ]
+  },
+  {
+   "id": "tractor",
+   "name": "Tractor",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Tractor",
+    "tractor",
+    "tractor sazi",
+    "tractor tabriz",
+    "تراكتور"
+   ]
+  },
+  {
+   "id": "rodez-aveyron",
+   "name": "Rodez Aveyron",
+   "country": "France",
+   "league": "Ligue 2",
+   "aliases": [
+    "Rodez Aveyron",
+    "rodez",
+    "rodez aveyron",
+    "روديز"
+   ]
+  },
+  {
+   "id": "valencia",
+   "name": "Valencia",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Valencia",
+    "valencia",
+    "فالنسيا"
+   ]
+  },
+  {
+   "id": "villarreal",
+   "name": "Villarreal",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Villarreal",
+    "villarreal",
+    "فياريال",
+    "فيليازيال"
+   ]
+  },
+  {
+   "id": "rijeka",
+   "name": "Rijeka",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Rijeka",
+    "rijeka",
+    "رييكا",
+    "نادي كرة Football رييكا",
+    "نادي كرة football رييكا"
+   ]
+  },
+  {
+   "id": "viborg",
+   "name": "Viborg",
+   "country": "بطولة الدنمارك",
+   "league": "دوري السوبر",
+   "aliases": [
+    "Viborg",
+    "viborg",
+    "فيبورغ",
+    "نادي كرة Football فيبورغ",
+    "نادي كرة football فيبورغ"
+   ]
+  },
+  {
+   "id": "osasuna",
+   "name": "Osasuna",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Osasuna",
+    "osasuna",
+    "أوساسونا",
+    "اوساسونا"
+   ]
+  },
+  {
+   "id": "elche",
+   "name": "Elche",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Elche",
+    "elche",
+    "إلتشي",
+    "ايلتشي"
+   ]
+  },
+  {
+   "id": "cadiz",
+   "name": "Cadiz",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Cadiz",
+    "cadiz",
+    "cádiz",
+    "كاديز"
+   ]
+  },
+  {
+   "id": "mallorca",
+   "name": "Mallorca",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Mallorca",
+    "mallorca",
+    "مايوركا"
+   ]
+  },
+  {
+   "id": "girona",
+   "name": "Girona",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Girona",
+    "girona",
+    "جيرونا"
+   ]
+  },
+  {
+   "id": "celta-vigo",
+   "name": "Celta Vigo",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Celta Vigo",
+    "celta",
+    "celta vigo",
+    "سيلتا فيغو"
+   ]
+  },
+  {
+   "id": "getafe",
+   "name": "Getafe",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Getafe",
+    "getafe",
+    "خيتافي"
+   ]
+  },
+  {
+   "id": "rayo-vallecano",
+   "name": "Rayo Vallecano",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Rayo Vallecano",
+    "rayo vallecano",
+    "رايو فاييكانو"
+   ]
+  },
+  {
+   "id": "alaves",
+   "name": "Alaves",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Alaves",
+    "alavés",
+    "deportivo alaves",
+    "الافيس"
+   ]
+  },
+  {
+   "id": "las-palmas",
+   "name": "Las Palmas",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Las Palmas",
+    "las palmas",
+    "لاس بالماس"
+   ]
+  },
+  {
+   "id": "espanyol",
+   "name": "Espanyol",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Espanyol",
+    "espanyol",
+    "اسبانيول"
+   ]
+  },
+  {
+   "id": "newcastle-united",
+   "name": "Newcastle United",
+   "country": "England",
+   "league": "Premier League",
+   "aliases": [
+    "Newcastle United",
+    "newcastle",
+    "newcastle united",
+    "نيوكاسل",
+    "نيوكاسل يونايتد"
+   ]
+  },
+  {
+   "id": "sunderland",
+   "name": "Sunderland",
+   "country": "England",
+   "league": "Premier League",
+   "aliases": [
+    "Sunderland",
+    "sunderland",
+    "سندرلاند"
+   ]
+  },
+  {
+   "id": "manchester-united",
+   "name": "Manchester United",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Manchester United",
+    "man united",
+    "man utd",
+    "manchester united",
+    "manchester utd",
+    "مان يونايتد",
+    "مانشستر يونايتد"
+   ]
+  },
+  {
+   "id": "manchester-city",
+   "name": "Manchester City",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Manchester City",
+    "man city",
+    "manchester city",
+    "مان سيتي",
+    "مانشستر سيتي"
+   ]
+  },
+  {
+   "id": "liverpool",
+   "name": "Liverpool",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Liverpool",
+    "liverpool",
+    "ليفربول"
+   ]
+  },
+  {
+   "id": "arsenal",
+   "name": "Arsenal",
+   "country": "England",
+   "league": "Premier League",
+   "aliases": [
+    "Arsenal",
+    "arsenal",
+    "fifa ارسنال arsenal",
+    "أرسنال",
+    "ارسنال",
+    "ارسنال arsenal"
+   ]
+  },
+  {
+   "id": "chelsea",
+   "name": "Chelsea",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Chelsea",
+    "chelsea",
+    "تشيلسي"
+   ]
+  },
+  {
+   "id": "tottenham-hotspur",
+   "name": "Tottenham Hotspur",
+   "country": "England",
+   "league": "Premier League",
+   "aliases": [
+    "Tottenham Hotspur",
+    "spurs",
+    "tottenham",
+    "tottenham hotspur",
+    "توتنهام"
+   ]
+  },
+  {
+   "id": "aston-villa",
+   "name": "Aston Villa",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Aston Villa",
+    "aston villa",
+    "استون فيلا"
+   ]
+  },
+  {
+   "id": "brighton",
+   "name": "Brighton",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Brighton",
+    "brighton",
+    "brighton hove albion",
+    "برايتون"
+   ]
+  },
+  {
+   "id": "west-ham-united",
+   "name": "West Ham United",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "West Ham United",
+    "west ham",
+    "west ham united",
+    "وست هام"
+   ]
+  },
+  {
+   "id": "everton",
+   "name": "Everton",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Everton",
+    "everton",
+    "ايفرتون"
+   ]
+  },
+  {
+   "id": "fulham",
+   "name": "Fulham",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Fulham",
+    "fulham",
+    "فولهام"
+   ]
+  },
+  {
+   "id": "crystal-palace",
+   "name": "Crystal Palace",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Crystal Palace",
+    "crystal palace",
+    "كريستال بالاس"
+   ]
+  },
+  {
+   "id": "brentford",
+   "name": "Brentford",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Brentford",
+    "brentford",
+    "برينتفورد"
+   ]
+  },
+  {
+   "id": "wolves",
+   "name": "Wolves",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Wolves",
+    "wolverhampton",
+    "wolves",
+    "ولفرهامبتون"
+   ]
+  },
+  {
+   "id": "nottingham-forest",
+   "name": "Nottingham Forest",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Nottingham Forest",
+    "nottingham forest",
+    "نوتنغهام فورست"
+   ]
+  },
+  {
+   "id": "leicester-city",
+   "name": "Leicester City",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Leicester City",
+    "leicester",
+    "leicester city",
+    "ليستر سيتي"
+   ]
+  },
+  {
+   "id": "leeds-united",
+   "name": "Leeds United",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Leeds United",
+    "leeds",
+    "leeds united",
+    "ليدز يونايتد"
+   ]
+  },
+  {
+   "id": "bournemouth",
+   "name": "Bournemouth",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Bournemouth",
+    "afc bournemouth",
+    "bournemouth",
+    "بورنموث"
+   ]
+  },
+  {
+   "id": "burnley",
+   "name": "Burnley",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Burnley",
+    "burnley",
+    "بيرنلي"
+   ]
+  },
+  {
+   "id": "juventus",
+   "name": "Juventus",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Juventus",
+    "juve",
+    "juventus",
+    "يوفنتوس"
+   ]
+  },
+  {
+   "id": "udinese",
+   "name": "Udinese",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Udinese",
+    "udinese",
+    "udinese calcio",
+    "اودينيزي"
+   ]
+  },
+  {
+   "id": "milan",
+   "name": "Milan",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Milan",
+    "ac milan",
+    "milan",
+    "ميلان"
+   ]
+  },
+  {
+   "id": "inter-milan",
+   "name": "Inter Milan",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Inter Milan",
+    "inter",
+    "inter milan",
+    "internazionale",
+    "انتر ميلان"
+   ]
+  },
+  {
+   "id": "napoli",
+   "name": "Napoli",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Napoli",
+    "naples",
+    "napoli",
+    "ssc naples",
+    "ssc napoli",
+    "نابولي"
+   ]
+  },
+  {
+   "id": "roma",
+   "name": "Roma",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Roma",
+    "as roma",
+    "roma",
+    "روما"
+   ]
+  },
+  {
+   "id": "lazio",
+   "name": "Lazio",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Lazio",
+    "lazio",
+    "لاتسيو"
+   ]
+  },
+  {
+   "id": "atalanta",
+   "name": "Atalanta",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Atalanta",
+    "atalanta",
+    "اتالانتا"
+   ]
+  },
+  {
+   "id": "fiorentina",
+   "name": "Fiorentina",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Fiorentina",
+    "fiorentina",
+    "فيورنتينا"
+   ]
+  },
+  {
+   "id": "bologna",
+   "name": "Bologna",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Bologna",
+    "bologna",
+    "بولونيا"
+   ]
+  },
+  {
+   "id": "torino",
+   "name": "Torino",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Torino",
+    "torino",
+    "تورينو"
+   ]
+  },
+  {
+   "id": "parma",
+   "name": "Parma",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Parma",
+    "parma",
+    "بارما"
+   ]
+  },
+  {
+   "id": "genoa",
+   "name": "Genoa",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Genoa",
+    "genoa",
+    "جنوى"
+   ]
+  },
+  {
+   "id": "cagliari",
+   "name": "Cagliari",
+   "country": "Italy",
+   "league": "Serie A",
+   "aliases": [
+    "Cagliari",
+    "cagliari",
+    "cagliari calcio",
+    "كالياري",
+    "كالياري كالتشيو"
+   ]
+  },
+  {
+   "id": "lecce",
+   "name": "Lecce",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Lecce",
+    "lecce",
+    "ليتشي"
+   ]
+  },
+  {
+   "id": "verona",
+   "name": "Verona",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Verona",
+    "hellas verona",
+    "verona",
+    "هيلاس فيرونا"
+   ]
+  },
+  {
+   "id": "bayern-munich",
+   "name": "Bayern Munich",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Bayern Munich",
+    "bayern",
+    "bayern munchen",
+    "bayern munich",
+    "fc bayern",
+    "بايرن",
+    "بايرن ميونخ",
+    "بايرن ميونيخ"
+   ]
+  },
+  {
+   "id": "borussia-dortmund",
+   "name": "Borussia Dortmund",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Borussia Dortmund",
+    "borussia dortmund",
+    "dortmund",
+    "بوروسيا دورتموند",
+    "دورتموند"
+   ]
+  },
+  {
+   "id": "borussia-monchengladbach",
+   "name": "Borussia Monchengladbach",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Borussia Monchengladbach",
+    "borussia monchengladbach",
+    "borussia mönchengladbach",
+    "gladbach",
+    "بوروسيا مونشنغلادباخ",
+    "مونشنغلادباخ"
+   ]
+  },
+  {
+   "id": "rb-leipzig",
+   "name": "RB Leipzig",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "RB Leipzig",
+    "leipzig",
+    "rasenballsport leipzig",
+    "rb leipzig",
+    "لايبزيج",
+    "لايبزيغ"
+   ]
+  },
+  {
+   "id": "bayer-leverkusen",
+   "name": "Bayer Leverkusen",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Bayer Leverkusen",
+    "bayer leverkusen",
+    "leverkusen",
+    "باير ليفركوزن",
+    "ليفركوزن"
+   ]
+  },
+  {
+   "id": "eintracht-frankfurt",
+   "name": "Eintracht Frankfurt",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Eintracht Frankfurt",
+    "eintracht frankfurt",
+    "frankfurt",
+    "انتراخت فرانكفورت",
+    "اينتراخت فرانكفورت"
+   ]
+  },
+  {
+   "id": "union-berlin",
+   "name": "Union Berlin",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Union Berlin",
+    "union berlin",
+    "يونيون برلين"
+   ]
+  },
+  {
+   "id": "wolfsburg",
+   "name": "Wolfsburg",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Wolfsburg",
+    "wolfsburg",
+    "فولفسبورغ"
+   ]
+  },
+  {
+   "id": "freiburg",
+   "name": "Freiburg",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Freiburg",
+    "freiburg",
+    "فرايبورغ"
+   ]
+  },
+  {
+   "id": "stuttgart",
+   "name": "Stuttgart",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Stuttgart",
+    "stuttgart",
+    "شتوتغارت"
+   ]
+  },
+  {
+   "id": "werder-bremen",
+   "name": "Werder Bremen",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Werder Bremen",
+    "werder bremen",
+    "فيردر بريمن"
+   ]
+  },
+  {
+   "id": "paris-saint-germain",
+   "name": "Paris Saint-Germain",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Paris Saint-Germain",
+    "paris saint germain",
+    "paris sg",
+    "paris st germain",
+    "psg",
+    "باريس",
+    "باريس سان جيرمان"
+   ]
+  },
+  {
+   "id": "marseille",
+   "name": "Marseille",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Marseille",
+    "marseille",
+    "olympique marseille",
+    "مارسيليا"
+   ]
+  },
+  {
+   "id": "lyon",
+   "name": "Lyon",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Lyon",
+    "lyon",
+    "olympique lyonnais",
+    "ليون"
+   ]
+  },
+  {
+   "id": "monaco",
+   "name": "Monaco",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Monaco",
+    "as monaco",
+    "monaco",
+    "موناكو"
+   ]
+  },
+  {
+   "id": "lille",
+   "name": "Lille",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Lille",
+    "lille",
+    "lille osc",
+    "ليل"
+   ]
+  },
+  {
+   "id": "nice",
+   "name": "Nice",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Nice",
+    "nice",
+    "ogc nice",
+    "نيس"
+   ]
+  },
+  {
+   "id": "lens",
+   "name": "Lens",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Lens",
+    "lens",
+    "rc lens",
+    "لانس"
+   ]
+  },
+  {
+   "id": "rennes",
+   "name": "Rennes",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Rennes",
+    "rennes",
+    "stade rennais",
+    "رين"
+   ]
+  },
+  {
+   "id": "ajax",
+   "name": "Ajax",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Ajax",
+    "ajax",
+    "اياكس"
+   ]
+  },
+  {
+   "id": "psv-eindhoven",
+   "name": "PSV Eindhoven",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "PSV Eindhoven",
+    "psv",
+    "psv eindhoven",
+    "ايندهوفن"
+   ]
+  },
+  {
+   "id": "feyenoord",
+   "name": "Feyenoord",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Feyenoord",
+    "feyenoord",
+    "فينورد"
+   ]
+  },
+  {
+   "id": "twente",
+   "name": "Twente",
+   "country": "Netherlands",
+   "league": "Eredivisie",
+   "aliases": [
+    "Twente",
+    "fc twente",
+    "twente",
+    "توينتي"
+   ]
+  },
+  {
+   "id": "go-ahead-eagles",
+   "name": "Go Ahead Eagles",
+   "country": "Netherlands",
+   "league": "Eredivisie",
+   "aliases": [
+    "Go Ahead Eagles",
+    "go ahead eagles",
+    "جو اهد ايغلز"
+   ]
+  },
+  {
+   "id": "az-alkmaar",
+   "name": "AZ Alkmaar",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "AZ Alkmaar",
+    "az",
+    "az alkmaar",
+    "از الكمار"
+   ]
+  },
+  {
+   "id": "benfica",
+   "name": "Benfica",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Benfica",
+    "benfica",
+    "بنفيكا"
+   ]
+  },
+  {
+   "id": "porto",
+   "name": "Porto",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Porto",
+    "fc porto",
+    "porto",
+    "بورتو"
+   ]
+  },
+  {
+   "id": "sporting-cp",
+   "name": "Sporting CP",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Sporting CP",
+    "sporting",
+    "sporting clube de portugal",
+    "sporting cp",
+    "sporting lisbon",
+    "سبورتينغ كلوب دي برتغال",
+    "سبورتينغ لشبونة"
+   ]
+  },
+  {
+   "id": "braga",
+   "name": "Braga",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Braga",
+    "braga",
+    "براغا"
+   ]
+  },
+  {
+   "id": "galatasaray",
+   "name": "Galatasaray",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Galatasaray",
+    "galatasaray",
+    "غالاتاساراي",
+    "غلطة سراي"
+   ]
+  },
+  {
+   "id": "fenerbahce",
+   "name": "Fenerbahce",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Fenerbahce",
+    "fenerbahce",
+    "fenerbahçe",
+    "فنربخشة"
+   ]
+  },
+  {
+   "id": "besiktas",
+   "name": "Besiktas",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Besiktas",
+    "besiktas",
+    "beşiktaş",
+    "بشكتاش"
+   ]
+  },
+  {
+   "id": "zamalek",
+   "name": "Zamalek",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Zamalek",
+    "zamalek",
+    "الزمالك",
+    "الزمالك المصري"
+   ]
+  },
+  {
+   "id": "al-ahly",
+   "name": "Al Ahly",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Ahly",
+    "al ahly",
+    "الأهلي",
+    "الأهلي المصري",
+    "الاهلي",
+    "الاهلي المصري"
+   ]
+  },
+  {
+   "id": "wydad-athletic-club",
+   "name": "Wydad Athletic Club",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Wydad Athletic Club",
+    "wydad",
+    "wydad athletic club",
+    "الوداد",
+    "الوداد الرياضي"
+   ]
+  },
+  {
+   "id": "raja-casablanca",
+   "name": "Raja Casablanca",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Raja Casablanca",
+    "raja",
+    "raja casablanca",
+    "الرجاء",
+    "الرجاء البيضاوي"
+   ]
+  },
+  {
+   "id": "renaissance-zemamra",
+   "name": "Renaissance Zemamra",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Renaissance Zemamra",
+    "renaissance zemamra",
+    "zemamra",
+    "نهضة الزمامرة"
+   ]
+  },
+  {
+   "id": "como",
+   "name": "Como",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Como",
+    "como",
+    "como como",
+    "كومو"
+   ]
+  },
+  {
+   "id": "aek-athens",
+   "name": "AEK Athens",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "AEK Athens",
+    "aek",
+    "aek athenes",
+    "aek athens",
+    "aek athènes",
+    "أيك أثينا",
+    "ايك اثينا"
+   ]
+  },
+  {
+   "id": "bodo-glimt",
+   "name": "Bodo/Glimt",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Bodo/Glimt",
+    "bodo glimt",
+    "bodo-glimt",
+    "bodø/glimt",
+    "بودو غليمت",
+    "بودو-غليمت"
+   ]
+  },
+  {
+   "id": "shakhtar-donetsk",
+   "name": "Shakhtar Donetsk",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Shakhtar Donetsk",
+    "shakhtar",
+    "shakhtar donetsk",
+    "شاختار",
+    "شاختار دونيتسك"
+   ]
+  },
+  {
+   "id": "slovan-bratislava",
+   "name": "Slovan Bratislava",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Slovan Bratislava",
+    "slovan",
+    "slovan bratislava",
+    "سلوفان",
+    "سلوفان براتيسلافا"
+   ]
+  },
+  {
+   "id": "deportivo-cali",
+   "name": "Deportivo Cali",
+   "country": "Championnat de Colombie",
+   "league": "Categoria Primera A",
+   "aliases": [
+    "Deportivo Cali",
+    "deportivo cali",
+    "ديبورتيفو كالي"
+   ]
+  },
+  {
+   "id": "atletico-bucaramanga",
+   "name": "Atletico Bucaramanga",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Atletico Bucaramanga",
+    "atletico bucaramanga",
+    "أتلتيكو بوكارامنغا",
+    "اتليتيكو بوكارامنغا"
+   ]
+  },
+  {
+   "id": "nacional",
+   "name": "Nacional",
+   "country": "Colombia",
+   "league": "Categoria Primera A",
+   "aliases": [
+    "Nacional",
+    "nacional",
+    "nacional sa",
+    "ناسيونال"
+   ]
+  },
+  {
+   "id": "once-caldas",
+   "name": "Once Caldas",
+   "country": "Colombia",
+   "league": "Categoria Primera A",
+   "aliases": [
+    "Once Caldas",
+    "once caldas",
+    "أولى كالداس",
+    "أولِي كالداس",
+    "اونس كالداس"
+   ]
+  },
+  {
+   "id": "inter-miami",
+   "name": "Inter Miami",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Inter Miami",
+    "inter miami",
+    "إنتر ميامي",
+    "إنتر ميامي إنتري ميامي"
+   ]
+  },
+  {
+   "id": "antofagasta",
+   "name": "Antofagasta",
+   "country": "CHAMPIONNAT DU CHILI",
+   "league": "PRIMERA B",
+   "aliases": [
+    "Antofagasta",
+    "antofagasta",
+    "أنتوفاغاستا"
+   ]
+  },
+  {
+   "id": "san-luis",
+   "name": "San Luis",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "San Luis",
+    "san luis",
+    "سان لويس"
+   ]
+  },
+  {
+   "id": "sabah-baku",
+   "name": "Sabah Baku",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Sabah Baku",
+    "sabah",
+    "sabah baku",
+    "صباح باكو"
+   ]
+  },
+  {
+   "id": "gremio",
+   "name": "Gremio",
+   "country": "Brazil",
+   "league": "Copa do Brasil",
+   "aliases": [
+    "Gremio",
+    "gremio",
+    "gremio porto alegrense",
+    "grêmio",
+    "غريميو"
+   ]
+  },
+  {
+   "id": "vitoria-guimaraes",
+   "name": "Vitoria Guimaraes",
+   "country": "Portugal",
+   "league": "Primeira Liga",
+   "aliases": [
+    "Vitoria Guimaraes",
+    "vitoria guimaraes",
+    "vitória guimarães",
+    "فيتوريا غيماريش"
+   ]
+  },
+  {
+   "id": "estoril",
+   "name": "Estoril",
+   "country": "Portugal",
+   "league": "Primeira Liga",
+   "aliases": [
+    "Estoril",
+    "estoril",
+    "estoril praia",
+    "إستوريل"
+   ]
+  },
+  {
+   "id": "elversberg",
+   "name": "Elversberg",
+   "country": "Germany",
+   "league": "Bundesliga",
+   "aliases": [
+    "Elversberg",
+    "elversberg",
+    "sv elversberg",
+    "إلفرسبيرغ"
+   ]
+  },
+  {
+   "id": "atletico-nacional",
+   "name": "Atletico Nacional",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Atletico Nacional",
+    "atletico nacional",
+    "أتليتيكو ناسيونال",
+    "اتليتيكو ناسيونال"
+   ]
+  },
+  {
+   "id": "santa-fe",
+   "name": "Santa Fe",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Santa Fe",
+    "independiente santa fe",
+    "santa fe",
+    "سانتا في"
+   ]
+  },
+  {
+   "id": "america-de-cali",
+   "name": "America de Cali",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "America de Cali",
+    "america de cali",
+    "أمريكا دي كالي",
+    "امريكا كالي"
+   ]
+  },
+  {
+   "id": "millonarios",
+   "name": "Millonarios",
+   "country": "Championnat de Colombie",
+   "league": "Categoria Primera A",
+   "aliases": [
+    "Millonarios",
+    "millonarios",
+    "ميلوناريوس"
+   ]
+  },
+  {
+   "id": "vfb-stuttgart",
+   "name": "VfB Stuttgart",
+   "country": "Germany",
+   "league": "Bundesliga",
+   "aliases": [
+    "VfB Stuttgart",
+    "stuttgart",
+    "vfb stuttgart",
+    "شتوتغارت"
+   ]
+  },
+  {
+   "id": "far-rabat",
+   "name": "FAR Rabat",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "FAR Rabat",
+    "as far",
+    "far rabat",
+    "الجيش الملكي"
+   ]
+  },
+  {
+   "id": "maghreb-de-fes",
+   "name": "Maghreb de Fes",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Maghreb de Fes",
+    "maghreb de fes",
+    "mas fes",
+    "المغرب الفاسي"
+   ]
+  },
+  {
+   "id": "rs-berkane",
+   "name": "RS Berkane",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "RS Berkane",
+    "renaissance berkane",
+    "rs berkane",
+    "النهضة البركانية"
+   ]
+  },
+  {
+   "id": "moghreb-tetouan",
+   "name": "Moghreb Tetouan",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Moghreb Tetouan",
+    "moghreb tetouan",
+    "المغرب التطواني"
+   ]
+  },
+  {
+   "id": "olympic-safi",
+   "name": "Olympic Safi",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Olympic Safi",
+    "olympic safi",
+    "اولمبيك اسفي"
+   ]
+  },
+  {
+   "id": "difa-el-jadidi",
+   "name": "Difaâ El Jadidi",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Difaâ El Jadidi",
+    "difaa el jadidi",
+    "difaâ el jadidi",
+    "الدفاع الجديدي"
+   ]
+  },
+  {
+   "id": "ittihad-tanger",
+   "name": "Ittihad Tanger",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Ittihad Tanger",
+    "ittihad tanger",
+    "اتحاد طنجة"
+   ]
+  },
+  {
+   "id": "hassania-agadir",
+   "name": "Hassania Agadir",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Hassania Agadir",
+    "hassania agadir",
+    "حسنية اكادير"
+   ]
+  },
+  {
+   "id": "chabab-mohammedia",
+   "name": "Chabab Mohammedia",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Chabab Mohammedia",
+    "chabab mohammedia",
+    "شباب المحمدية"
+   ]
+  },
+  {
+   "id": "al-hilal",
+   "name": "Al Hilal",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Hilal",
+    "al hilal",
+    "al hilal riyad",
+    "al hilal riyadh",
+    "al hilal saudi",
+    "al-hilal",
+    "al-hilal riyad",
+    "al-hilal riyadh",
+    "hilal",
+    "الهلال",
+    "الهلال السعودي"
+   ]
+  },
+  {
+   "id": "al-nassr",
+   "name": "Al Nassr",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Nassr",
+    "al nassr",
+    "al nassr saudi",
+    "النصر",
+    "النصر السعودي"
+   ]
+  },
+  {
+   "id": "al-ittihad",
+   "name": "Al Ittihad",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Ittihad",
+    "al ittihad",
+    "al-ittihad",
+    "al-ittihad jeddah",
+    "ittihad",
+    "ittihad fc",
+    "الاتحاد"
+   ]
+  },
+  {
+   "id": "al-ahli-jeddah",
+   "name": "Al Ahli Jeddah",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Ahli Jeddah",
+    "al ahli jeddah",
+    "الاهلي السعودي"
+   ]
+  },
+  {
+   "id": "abha",
+   "name": "Abha",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Abha",
+    "abha",
+    "أبها",
+    "ابها"
+   ]
+  },
+  {
+   "id": "al-kholood",
+   "name": "Al Kholood",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Kholood",
+    "al kholood",
+    "kholood",
+    "الخلود"
+   ]
+  },
+  {
+   "id": "al-wasl",
+   "name": "Al Wasl",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Wasl",
+    "al wasl",
+    "الوصل"
+   ]
+  },
+  {
+   "id": "al-ittihad-kalba",
+   "name": "Al Ittihad Kalba",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Ittihad Kalba",
+    "al ittihad kalba",
+    "الاتحاد كلباء"
+   ]
+  },
+  {
+   "id": "ittihad-kalba",
+   "name": "Ittihad Kalba",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Ittihad Kalba",
+    "al ittihad kalba",
+    "ittihad fc",
+    "الاتحاد كلباء"
+   ]
+  },
+  {
+   "id": "al-qadisiyah",
+   "name": "Al-Qadisiyah",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al-Qadisiyah",
+    "al qadisiyah",
+    "qadisiyah",
+    "القادسية"
+   ]
+  },
+  {
+   "id": "al-shabab",
+   "name": "Al Shabab",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Shabab",
+    "al shabab",
+    "الشباب"
+   ]
+  },
+  {
+   "id": "kasimpasa",
+   "name": "Kasimpasa",
+   "country": "بطولة تركيا",
+   "league": "دوري السوبر",
+   "aliases": [
+    "Kasimpasa",
+    "kasimpasa",
+    "kasımpaşa",
+    "قاسم باشا",
+    "قاسمباشا"
+   ]
+  },
+  {
+   "id": "goztepe",
+   "name": "Goztepe",
+   "country": "بطولة تركيا",
+   "league": "دوري السوبر",
+   "aliases": [
+    "Goztepe",
+    "goztepe",
+    "göztepe",
+    "جوزتيبي",
+    "غوزتيبي"
+   ]
+  },
+  {
+   "id": "internacional",
+   "name": "Internacional",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Internacional",
+    "internacional",
+    "sport club internacional",
+    "إنترناسيونال"
+   ]
+  },
+  {
+   "id": "lokomotiva",
+   "name": "Lokomotiva",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Lokomotiva",
+    "lokomotiva",
+    "لوكوموتيفا"
+   ]
+  },
+  {
+   "id": "ask-voitsberg",
+   "name": "ASK Voitsberg",
+   "country": "Championnat d'Autriche",
+   "league": "Deuxi",
+   "aliases": [
+    "ASK Voitsberg",
+    "ask voitsberg"
+   ]
+  },
+  {
+   "id": "academia-dragones",
+   "name": "Academia Dragones",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Academia Dragones",
+    "academia dragones"
+   ]
+  },
+  {
+   "id": "car-toros",
+   "name": "CAR Toros",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "CAR Toros",
+    "car toros"
+   ]
+  },
+  {
+   "id": "cavalier",
+   "name": "Cavalier",
+   "country": "Jamaique",
+   "league": "Premi",
+   "aliases": [
+    "Cavalier",
+    "cavalier"
+   ]
+  },
+  {
+   "id": "cuauhtemoc",
+   "name": "Cuauhtemoc",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Cuauhtemoc",
+    "cuauhtemoc"
+   ]
+  },
+  {
+   "id": "floridsdorfer-ac",
+   "name": "Floridsdorfer AC",
+   "country": "Championnat d'Autriche",
+   "league": "Deuxi",
+   "aliases": [
+    "Floridsdorfer AC",
+    "floridsdorfer ac"
+   ]
+  },
+  {
+   "id": "heat-de-miami",
+   "name": "Heat de Miami",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Heat de Miami",
+    "heat de miami"
+   ]
+  },
+  {
+   "id": "humble-lions",
+   "name": "Humble Lions",
+   "country": "Jamaica",
+   "league": "National Premier League",
+   "aliases": [
+    "Humble Lions",
+    "humble lions"
+   ]
+  },
+  {
+   "id": "iguanas",
+   "name": "Iguanas",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Iguanas",
+    "iguanas"
+   ]
+  },
+  {
+   "id": "molynes-united",
+   "name": "Molynes United",
+   "country": "Jamaica",
+   "league": "National Premier League",
+   "aliases": [
+    "Molynes United",
+    "molynes united"
+   ]
+  },
+  {
+   "id": "nogoom",
+   "name": "Nogoom",
+   "country": "Egypt",
+   "league": "Second Division B",
+   "aliases": [
+    "Nogoom",
+    "nogoom"
+   ]
+  },
+  {
+   "id": "orange-sport-fsi",
+   "name": "Orange Sport FSI",
+   "country": "Egypt",
+   "league": "Second Division B",
+   "aliases": [
+    "Orange Sport FSI",
+    "orange sport fsi"
+   ]
+  },
+  {
+   "id": "pacers-de-l-indiana",
+   "name": "Pacers de l'Indiana",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Pacers de l'Indiana",
+    "pacers de l'indiana"
+   ]
+  },
+  {
+   "id": "pittsburgh-penguins",
+   "name": "Pittsburgh Penguins",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Pittsburgh Penguins",
+    "pittsburgh penguins"
+   ]
+  },
+  {
+   "id": "racing-united",
+   "name": "Racing United",
+   "country": "Jamaique",
+   "league": "Premi",
+   "aliases": [
+    "Racing United",
+    "racing united"
+   ]
+  },
+  {
+   "id": "sharks-de-san-jose",
+   "name": "Sharks de San Jose",
+   "country": "Spain",
+   "league": "La Liga",
+   "aliases": [
+    "Sharks de San Jose",
+    "sharks de san jose",
+    "sharks de san josé"
+   ]
+  },
+  {
+   "id": "zorya-luhansk",
+   "name": "Zorya Luhansk",
+   "country": "بطولة الدنمارك",
+   "league": "دوري السوبر",
+   "aliases": [
+    "Zorya Luhansk",
+    "zorya luhansk",
+    "سيونييريوسك"
+   ]
+  },
+  {
+   "id": "italy",
+   "name": "Italy",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Italy",
+    "italia",
+    "italy",
+    "إيطاليا"
+   ]
+  },
+  {
+   "id": "argentina",
+   "name": "Argentina",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Argentina",
+    "argentina",
+    "الأرجنتين"
+   ]
+  },
+  {
+   "id": "rosario-central",
+   "name": "Rosario Central",
+   "country": "Argentina",
+   "league": "Primera Division",
+   "aliases": [
+    "Rosario Central",
+    "rosario central",
+    "روزاريو سنترال"
+   ]
+  },
+  {
+   "id": "pakhtakor",
+   "name": "Pakhtakor",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Pakhtakor",
+    "pakhtakor",
+    "pakhtakor tashkent",
+    "باختاكور"
+   ]
+  },
+  {
+   "id": "boca-juniors",
+   "name": "Boca Juniors",
+   "country": "Argentina",
+   "league": "Primera Division",
+   "aliases": [
+    "Boca Juniors",
+    "boca juniors",
+    "بوكا جونيورز"
+   ]
+  },
+  {
+   "id": "river-plate",
+   "name": "River Plate",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "River Plate",
+    "river plate",
+    "ريفر بليت"
+   ]
+  },
+  {
+   "id": "flamengo",
+   "name": "Flamengo",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Flamengo",
+    "flamengo",
+    "فلامنغو"
+   ]
+  },
+  {
+   "id": "palmeiras",
+   "name": "Palmeiras",
+   "country": "Brazil",
+   "league": "Copa do Brasil",
+   "aliases": [
+    "Palmeiras",
+    "palmeiras",
+    "se palmeiras",
+    "sociedade esportiva palmeiras",
+    "بالميراس"
+   ]
+  },
+  {
+   "id": "toluca",
+   "name": "Toluca",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Toluca",
+    "deportivo toluca",
+    "toluca",
+    "تولوكا"
+   ]
+  },
+  {
+   "id": "independiente-medellin",
+   "name": "Independiente Medellin",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Independiente Medellin",
+    "independiente medellin",
+    "medellin",
+    "إنديبيندينت ميديلين",
+    "انديبيندينت ميديلين"
+   ]
+  },
+  {
+   "id": "slavia-prague",
+   "name": "Slavia Prague",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Slavia Prague",
+    "slavia",
+    "slavia prague",
+    "سلافيا براغ"
+   ]
+  },
+  {
+   "id": "al-ain",
+   "name": "Al Ain",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Ain",
+    "al ain",
+    "العين"
+   ]
+  },
+  {
+   "id": "al-ettifaq",
+   "name": "Al Ettifaq",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Ettifaq",
+    "al ettifaq",
+    "al ettifaq dammam",
+    "al-ettifaq",
+    "الاتفاق"
+   ]
+  },
+  {
+   "id": "al-shamal",
+   "name": "Al Shamal",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al Shamal",
+    "al shamal",
+    "al-shamal",
+    "الشمال"
+   ]
+  },
+  {
+   "id": "al-gharafa",
+   "name": "Al-Gharafa",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Al-Gharafa",
+    "al gharafa",
+    "al-gharafa",
+    "الغرافة"
+   ]
+  },
+  {
+   "id": "al-wehda",
+   "name": "Al-Wehda",
+   "country": "Saudi Arabia",
+   "league": "Division 1",
+   "aliases": [
+    "Al-Wehda",
+    "al wehda",
+    "al-wehda",
+    "al-wehda mecca",
+    "الوحدة"
+   ]
+  },
+  {
+   "id": "almere-city",
+   "name": "Almere City",
+   "country": "Netherlands",
+   "league": "Eerste Divisie",
+   "aliases": [
+    "Almere City",
+    "almere city",
+    "المير"
+   ]
+  },
+  {
+   "id": "alverca",
+   "name": "Alverca",
+   "country": "Portugal",
+   "league": "Primeira Liga",
+   "aliases": [
+    "Alverca",
+    "alverca",
+    "fc alverca",
+    "الفيركا"
+   ]
+  },
+  {
+   "id": "club-brugge",
+   "name": "Club Brugge",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Club Brugge",
+    "club bruges",
+    "club brugge",
+    "كلوب بروج"
+   ]
+  },
+  {
+   "id": "dinamo-bucuresti",
+   "name": "Dinamo Bucuresti",
+   "country": "Romania",
+   "league": "Liga 1",
+   "aliases": [
+    "Dinamo Bucuresti",
+    "dinamo bucuresti",
+    "دينامو بوخارست"
+   ]
+  },
+  {
+   "id": "hajer",
+   "name": "Hajer",
+   "country": "Saudi Arabia",
+   "league": "Division 1",
+   "aliases": [
+    "Hajer",
+    "hajer",
+    "hajer club",
+    "هاجر"
+   ]
+  },
+  {
+   "id": "hibernian",
+   "name": "Hibernian",
+   "country": "CHAMPIONNAT D'ÉCOSSE",
+   "league": "PREMI",
+   "aliases": [
+    "Hibernian",
+    "hibernian",
+    "هيبرنيان",
+    "هيبيرنيان"
+   ]
+  },
+  {
+   "id": "independiente-petrolero",
+   "name": "Independiente Petrolero",
+   "country": "Bolivia",
+   "league": "Primera Division",
+   "aliases": [
+    "Independiente Petrolero",
+    "independiente petrolero",
+    "انديبندينتي"
+   ]
+  },
+  {
+   "id": "kazma",
+   "name": "Kazma",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Kazma",
+    "kazma",
+    "كاظمة"
+   ]
+  },
+  {
+   "id": "lask",
+   "name": "LASK",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "LASK",
+    "lask",
+    "lask linz",
+    "لاسك"
+   ]
+  },
+  {
+   "id": "moreirense",
+   "name": "Moreirense",
+   "country": "Portugal",
+   "league": "Primeira Liga",
+   "aliases": [
+    "Moreirense",
+    "moreirense",
+    "مورييرينسي"
+   ]
+  },
+  {
+   "id": "otelul-galati",
+   "name": "Otelul Galati",
+   "country": "Romania",
+   "league": "Liga 1",
+   "aliases": [
+    "Otelul Galati",
+    "otelul galati",
+    "أوتيلول"
+   ]
+  },
+  {
+   "id": "rangers",
+   "name": "Rangers",
+   "country": "CHAMPIONNAT D'ÉCOSSE",
+   "league": "PREMI",
+   "aliases": [
+    "Rangers",
+    "rangers",
+    "رينجرز"
+   ]
+  },
+  {
+   "id": "san-luis-de-quillota",
+   "name": "San Luis de Quillota",
+   "country": "CHAMPIONNAT DU CHILI",
+   "league": "PRIMERA B",
+   "aliases": [
+    "San Luis de Quillota",
+    "san luis de quillota",
+    "سان لويس"
+   ]
+  },
+  {
+   "id": "shabab-al-ahli",
+   "name": "Shabab Al-Ahli",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Shabab Al-Ahli",
+    "shabab al ahli dubai",
+    "shabab al-ahli",
+    "شباب الاهلي"
+   ]
+  },
+  {
+   "id": "stade-de-reims",
+   "name": "Stade de Reims",
+   "country": "France",
+   "league": "Ligue 2",
+   "aliases": [
+    "Stade de Reims",
+    "reims",
+    "stade de reims",
+    "ريمس"
+   ]
+  },
+  {
+   "id": "the-strongest",
+   "name": "The Strongest",
+   "country": "Bolivia",
+   "league": "Primera Division",
+   "aliases": [
+    "The Strongest",
+    "the strongest",
+    "ذا سترونغيست"
+   ]
+  },
+  {
+   "id": "utrecht",
+   "name": "Utrecht",
+   "country": "Netherlands",
+   "league": "Eerste Divisie",
+   "aliases": [
+    "Utrecht",
+    "utrecht",
+    "utrecht ii",
+    "أوتريخت"
+   ]
+  },
+  {
+   "id": "viking",
+   "name": "Viking",
+   "country": "",
+   "league": "",
+   "aliases": [
+    "Viking",
+    "viking",
+    "vikings",
+    "فايكنغ",
+    "فيكينغ"
+   ]
+  }
+ ],
+ "leagues": [
+  {
+   "id": "la-liga",
+   "name": "La Liga",
+   "aliases": [
+    "La Liga",
+    "la liga",
+    "laliga",
+    "الدوري الإسباني",
+    "الدوري الاسباني",
+    "الليغا"
+   ]
+  },
+  {
+   "id": "premier-league",
+   "name": "Premier League",
+   "aliases": [
+    "Premier League",
+    "epl",
+    "premier league",
+    "الدوري الإنجليزي",
+    "الدوري الانجليزي"
+   ]
+  },
+  {
+   "id": "serie-a",
+   "name": "Serie A",
+   "aliases": [
+    "Serie A",
+    "serie a",
+    "الدوري الإيطالي",
+    "الدوري الايطالي"
+   ]
+  },
+  {
+   "id": "bundesliga",
+   "name": "Bundesliga",
+   "aliases": [
+    "Bundesliga",
+    "bundesliga",
+    "الدوري الألماني",
+    "الدوري الالماني"
+   ]
+  },
+  {
+   "id": "ligue-1",
+   "name": "Ligue 1",
+   "aliases": [
+    "Ligue 1",
+    "ligue 1",
+    "الدوري الفرنسي"
+   ]
+  },
+  {
+   "id": "eredivisie",
+   "name": "Eredivisie",
+   "aliases": [
+    "Eredivisie",
+    "eredivisie",
+    "الدوري الهولندي"
+   ]
+  },
+  {
+   "id": "primeira-liga",
+   "name": "Primeira Liga",
+   "aliases": [
+    "Primeira Liga",
+    "primeira liga",
+    "الدوري البرتغالي"
+   ]
+  },
+  {
+   "id": "s-per-lig",
+   "name": "Süper Lig",
+   "aliases": [
+    "Süper Lig",
+    "super lig",
+    "süper lig",
+    "الدوري التركي"
+   ]
+  },
+  {
+   "id": "botola",
+   "name": "Botola",
+   "aliases": [
+    "Botola",
+    "botola",
+    "البطولة الوطنية",
+    "الدوري المغربي"
+   ]
+  },
+  {
+   "id": "saudi-pro-league",
+   "name": "Saudi Pro League",
+   "aliases": [
+    "Saudi Pro League",
+    "roshn",
+    "saudi pro league",
+    "الدوري السعودي"
+   ]
+  },
+  {
+   "id": "egyptian-premier-league",
+   "name": "Egyptian Premier League",
+   "aliases": [
+    "Egyptian Premier League",
+    "egyptian premier league",
+    "الدوري المصري"
+   ]
+  },
+  {
+   "id": "champions-league",
+   "name": "Champions League",
+   "aliases": [
+    "Champions League",
+    "champions league",
+    "دوري أبطال أوروبا",
+    "دوري ابطال اوروبا"
+   ]
+  },
+  {
+   "id": "europa-league",
+   "name": "Europa League",
+   "aliases": [
+    "Europa League",
+    "europa league",
+    "الدوري الاوروبي"
+   ]
+  },
+  {
+   "id": "ligue-2",
+   "name": "Ligue 2",
+   "aliases": [
+    "ligue 2",
+    "الدوري الفرنسي الدرجة الثانية"
+   ]
+  },
+  {
+   "id": "primera-b",
+   "name": "Primera B",
+   "aliases": [
+    "primera b",
+    "الدوري التشيلي الدرجة الثانية"
+   ]
+  }
+ ],
+ "countries": [
+  {
+   "id": "spain",
+   "name": "Spain",
+   "aliases": [
+    "Spain",
+    "espagne",
+    "españa",
+    "spain",
+    "إسبانيا",
+    "اسبانيا",
+    "الليغا",
+    "بطولة إسبانيا",
+    "بطولة اسبانيا"
+   ]
+  },
+  {
+   "id": "england",
+   "name": "England",
+   "aliases": [
+    "England",
+    "angleterre",
+    "england",
+    "إنجلترا",
+    "انجلترا"
+   ]
+  },
+  {
+   "id": "italy",
+   "name": "Italy",
+   "aliases": [
+    "Italy",
+    "italia",
+    "italie",
+    "italy",
+    "إيطاليا",
+    "ايطاليا"
+   ]
+  },
+  {
+   "id": "germany",
+   "name": "Germany",
+   "aliases": [
+    "Germany",
+    "allemagne",
+    "deutschland",
+    "germany",
+    "ألمانيا",
+    "المانيا"
+   ]
+  },
+  {
+   "id": "france",
+   "name": "France",
+   "aliases": [
+    "France",
+    "france",
+    "فرنسا"
+   ]
+  },
+  {
+   "id": "netherlands",
+   "name": "Netherlands",
+   "aliases": [
+    "Netherlands",
+    "netherlands",
+    "pays bas",
+    "pays-bas",
+    "هولندا"
+   ]
+  },
+  {
+   "id": "portugal",
+   "name": "Portugal",
+   "aliases": [
+    "Portugal",
+    "portugal",
+    "البرتغال"
+   ]
+  },
+  {
+   "id": "turkey",
+   "name": "Turkey",
+   "aliases": [
+    "Turkey",
+    "turkey",
+    "turquie",
+    "بطولة تركيا",
+    "تركيا"
+   ]
+  },
+  {
+   "id": "chile",
+   "name": "Chile",
+   "aliases": [
+    "Chile",
+    "championnat d u chili",
+    "championnat du chile",
+    "championnat du chili",
+    "chile",
+    "chili"
+   ]
+  },
+  {
+   "id": "scotland",
+   "name": "Scotland",
+   "aliases": [
+    "Scotland",
+    "championnat d ecosse",
+    "championnat d'ecosse",
+    "ecosse",
+    "scotland"
+   ]
+  },
+  {
+   "id": "jamaica",
+   "name": "Jamaica",
+   "aliases": [
+    "Jamaica",
+    "jamaica",
+    "jamaique"
+   ]
+  },
+  {
+   "id": "denmark",
+   "name": "Denmark",
+   "aliases": [
+    "Denmark",
+    "danemark",
+    "denmark",
+    "بطولة الدنمارك"
+   ]
+  },
+  {
+   "id": "colombia",
+   "name": "Colombia",
+   "aliases": [
+    "Colombia",
+    "colombia",
+    "colombie",
+    "بطولة كولومبية"
+   ]
+  },
+  {
+   "id": "morocco",
+   "name": "Morocco",
+   "aliases": [
+    "Morocco",
+    "maroc",
+    "morocco",
+    "المغرب"
+   ]
+  },
+  {
+   "id": "saudi-arabia",
+   "name": "Saudi Arabia",
+   "aliases": [
+    "Saudi Arabia",
+    "arabie saoudite",
+    "saudi arabia",
+    "السعودية"
+   ]
+  },
+  {
+   "id": "egypt",
+   "name": "Egypt",
+   "aliases": [
+    "Egypt",
+    "egypt",
+    "egypte",
+    "مصر"
+   ]
+  },
+  {
+   "id": "qatar",
+   "name": "Qatar",
+   "aliases": [
+    "Qatar",
+    "qatar",
+    "قطر"
+   ]
+  },
+  {
+   "id": "uae",
+   "name": "UAE",
+   "aliases": [
+    "UAE",
+    "emirates",
+    "uae",
+    "الامارات"
+   ]
+  },
+  {
+   "id": "usa",
+   "name": "USA",
+   "aliases": [
+    "USA",
+    "united states",
+    "usa",
+    "الولايات المتحدة"
+   ]
+  },
+  {
+   "id": "brazil",
+   "name": "Brazil",
+   "aliases": [
+    "Brazil",
+    "brazil",
+    "bresil",
+    "البرازيل"
+   ]
+  },
+  {
+   "id": "argentina",
+   "name": "Argentina",
+   "aliases": [
+    "Argentina",
+    "argentina",
+    "الارجنتين"
+   ]
+  },
+  {
+   "id": "romania",
+   "name": "Romania",
+   "aliases": [
+    "romania",
+    "roumanie",
+    "رومانيا"
+   ]
+  },
+  {
+   "id": "bolivia",
+   "name": "Bolivia",
+   "aliases": [
+    "bolivia",
+    "bolivie",
+    "بوليفيا"
+   ]
+  },
+  {
+   "id": "austria",
+   "name": "Austria",
+   "aliases": [
+    "austria",
+    "autriche",
+    "النمسا"
+   ]
+  },
+  {
+   "id": "belgium",
+   "name": "Belgium",
+   "aliases": [
+    "belgium",
+    "belgique",
+    "بلجيكا"
+   ]
+  }
+ ]
+}

@@ -15,7 +15,8 @@ import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from app.config import Settings
-from app.matches.model import Ticket
+from app.matches import aliases as alias_table
+from app.matches.model import Ticket, dedupe_key_for, match_key_for
 from app.matches.parse import append_channel
 
 logger = logging.getLogger(__name__)
@@ -42,16 +43,39 @@ CREATE TABLE IF NOT EXISTS tickets (
     raw TEXT NOT NULL DEFAULT '',
     fixed INTEGER NOT NULL DEFAULT 0,
     shown_at INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL DEFAULT 0
+    created_at INTEGER NOT NULL DEFAULT 0,
+    match_key TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS tickets_date ON tickets(date, time);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ticket_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL,
+    source_key TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT '',
+    msg_key TEXT NOT NULL DEFAULT '',
+    posted TEXT NOT NULL DEFAULT '',
+    pick TEXT NOT NULL DEFAULT '',
+    odds TEXT NOT NULL DEFAULT '',
+    captured_at INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(ticket_id, source_key)
+);
+CREATE INDEX IF NOT EXISTS ticket_sources_ticket ON ticket_sources(ticket_id);
+CREATE TABLE IF NOT EXISTS aliases (
+    kind TEXT NOT NULL,
+    alias_key TEXT NOT NULL,
+    alias TEXT NOT NULL DEFAULT '',
+    canonical TEXT NOT NULL,
+    canonical_id TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, alias_key)
+);
 """
 
 _COLUMNS = (
     "dedupe_key", "date", "time", "country", "league", "home", "away", "market",
     "pick", "odds", "stake", "status", "channel", "msg_key", "confidence", "note",
-    "raw",
+    "raw", "match_key",
 )
 
 
@@ -70,7 +94,19 @@ class MatchStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
+        self._ensure_columns()
         self._conn.commit()
+        # تجاوزات الأسماء المستعارة في هذه القاعدة تُقرأ قبل أي استخراج
+        alias_table.set_db_path(self.db_path)
+        self.migration = self.migrate()
+
+    def _ensure_columns(self) -> None:
+        """يضيف أعمدة جديدة لقاعدة قديمة بلا فقد بيانات."""
+        columns = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(tickets)")}
+        if "match_key" not in columns:
+            self._conn.execute("ALTER TABLE tickets ADD COLUMN match_key TEXT NOT NULL DEFAULT ''")
+            logger.info("ترحيل: إضافة عمود match_key إلى tickets")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS tickets_match ON tickets(match_key)")
 
     def close(self) -> None:
         """يغلق الاتصال."""
@@ -78,6 +114,199 @@ class MatchStore:
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None
+
+    # --------------------------------------------------------------- sources
+    def _add_sources(self, ticket_id: int, ticket: Ticket) -> int:
+        """يضيف مصادر التذكرة (قناة/رسالة/وقت السحب) بلا تكرار."""
+        if not ticket_id:
+            return 0
+        added = 0
+        for source in ticket.sources or [ticket.source()]:
+            channel = str(source.get("channel") or "").strip()
+            msg_key = str(source.get("msg_key") or "").strip()
+            if not channel and not msg_key:
+                continue
+            source_key = f"{channel}|{msg_key or 'row:' + str(ticket_id)}"
+            cursor = self._conn.execute(
+                "INSERT OR IGNORE INTO ticket_sources "
+                "(ticket_id, source_key, channel, msg_key, posted, pick, odds, captured_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    ticket_id,
+                    source_key,
+                    channel,
+                    msg_key,
+                    str(source.get("posted") or ""),
+                    str(source.get("pick") or ""),
+                    str(source.get("odds") or ""),
+                    int(time.time()),
+                ),
+            )
+            added += int(cursor.rowcount or 0)
+        return added
+
+    def _move_sources(self, keep_id: int, drop_ids: Sequence[int]) -> int:
+        """ينقل مصادر الصفوف المدمجة إلى الصف الباقي بدل إسقاطها."""
+        moved = 0
+        for drop_id in drop_ids:
+            for row in self._conn.execute(
+                "SELECT * FROM ticket_sources WHERE ticket_id=?", (int(drop_id),)
+            ).fetchall():
+                cursor = self._conn.execute(
+                    "INSERT OR IGNORE INTO ticket_sources "
+                    "(ticket_id, source_key, channel, msg_key, posted, pick, odds, captured_at) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        keep_id,
+                        row["source_key"],
+                        row["channel"],
+                        row["msg_key"],
+                        row["posted"],
+                        row["pick"],
+                        row["odds"],
+                        row["captured_at"],
+                    ),
+                )
+                moved += int(cursor.rowcount or 0)
+            self._conn.execute("DELETE FROM ticket_sources WHERE ticket_id=?", (int(drop_id),))
+        return moved
+
+    def sources(self, ticket_id: int) -> List[Dict[str, Any]]:
+        """كل مصادر تذكرة واحدة مرتّبة بوقت السحب."""
+        with self._lock:
+            assert self._conn is not None
+            return [
+                dict(row)
+                for row in self._conn.execute(
+                    "SELECT channel, msg_key, posted, pick, odds, captured_at "
+                    "FROM ticket_sources WHERE ticket_id=? ORDER BY id",
+                    (int(ticket_id),),
+                ).fetchall()
+            ]
+
+    def sources_count(self) -> int:
+        """إجمالي المصادر المحفوظة."""
+        with self._lock:
+            assert self._conn is not None
+            return int(self._conn.execute("SELECT COUNT(*) FROM ticket_sources").fetchone()[0])
+
+    # ------------------------------------------------------------- migration
+    def migrate(self) -> Dict[str, int]:
+        """ترحيل غير هدّام: مفتاح موحّد + تعبئة المصادر من الصفوف الحالية.
+
+        لا يُحذف أي صف. إن تعارض مفتاحان جديدان (صفان قديمان لنفس المباراة
+        والتوقع) يُحدّث match_key ويبقى المفتاح القديم، وتكمل الدمج لاحقاً.
+        """
+        keys_updated = 0
+        key_conflicts = 0
+        sources_added = 0
+        with self._lock:
+            assert self._conn is not None
+            rows = [dict(row) for row in self._conn.execute("SELECT * FROM tickets")]
+            for row in rows:
+                new_key = dedupe_key_for(
+                    row["home"], row["away"], row["date"], row["time"], row["market"], row["pick"]
+                )
+                new_match = match_key_for(row["home"], row["away"], row["date"])
+                if str(row["dedupe_key"]) == new_key and str(row.get("match_key") or "") == new_match:
+                    continue
+                try:
+                    self._conn.execute(
+                        "UPDATE tickets SET dedupe_key=?, match_key=? WHERE id=?",
+                        (new_key, new_match, row["id"]),
+                    )
+                    keys_updated += 1
+                except sqlite3.IntegrityError:
+                    key_conflicts += 1
+                    self._conn.execute(
+                        "UPDATE tickets SET match_key=? WHERE id=?", (new_match, row["id"])
+                    )
+            for row in rows:
+                existing = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) FROM ticket_sources WHERE ticket_id=?", (row["id"],)
+                    ).fetchone()[0]
+                )
+                if existing:
+                    continue
+                channels = [part.strip() for part in str(row["channel"] or "").split("،")]
+                for channel in channels:
+                    if not channel:
+                        continue
+                    msg_key = str(row["msg_key"] or "") or f"row:{row['id']}"
+                    cursor = self._conn.execute(
+                        "INSERT OR IGNORE INTO ticket_sources "
+                        "(ticket_id, source_key, channel, msg_key, posted, pick, odds, captured_at) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (
+                            row["id"],
+                            f"{channel}|{msg_key}",
+                            channel,
+                            msg_key,
+                            "",
+                            str(row["pick"] or ""),
+                            str(row["odds"] or ""),
+                            int(row["created_at"] or 0),
+                        ),
+                    )
+                    sources_added += int(cursor.rowcount or 0)
+            self._conn.commit()
+        if keys_updated or key_conflicts or sources_added:
+            logger.info(
+                "ترحيل التذاكر: %d مفتاح موحّد، %d تعارض، %d مصدر جديد",
+                keys_updated,
+                key_conflicts,
+                sources_added,
+            )
+        return {
+            "keys_updated": keys_updated,
+            "key_conflicts": key_conflicts,
+            "sources_added": sources_added,
+        }
+
+    # ---------------------------------------------------------------- aliases
+    def set_alias(
+        self, kind: str, alias: str, canonical: str, canonical_id: str = ""
+    ) -> str:
+        """يضيف/يعدّل اسماً مستعاراً في جدول aliases بلا تعديل كود.
+
+        الصف يسبق بذرة aliases.json لنفس المفتاح، ويبقى بعد النشر لأنه
+        داخل النسخة الاحتياطية لـ matches.db.
+        """
+        kind = (kind or "").strip().lower()
+        if kind not in alias_table.KINDS:
+            raise ValueError(f"نوع غير معروف: {kind}")
+        canonical = (canonical or "").strip()
+        if not canonical:
+            raise ValueError("canonical مطلوب")
+        key = alias_table.alias_key(alias or canonical)
+        if not key:
+            raise ValueError("alias فارغ")
+        with self._lock:
+            assert self._conn is not None
+            self._conn.execute(
+                "INSERT INTO aliases (kind, alias_key, alias, canonical, canonical_id, updated_at) "
+                "VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(kind, alias_key) DO UPDATE SET alias=excluded.alias, "
+                "canonical=excluded.canonical, canonical_id=excluded.canonical_id, "
+                "updated_at=excluded.updated_at",
+                (kind, key, (alias or canonical).strip(), canonical, canonical_id.strip(), int(time.time())),
+            )
+            self._conn.commit()
+        alias_table.reload()
+        return key
+
+    def alias_rows(self) -> List[Dict[str, Any]]:
+        """كل التجاوزات المحفوظة في القاعدة."""
+        with self._lock:
+            assert self._conn is not None
+            return [
+                dict(row)
+                for row in self._conn.execute(
+                    "SELECT kind, alias, canonical, canonical_id, updated_at FROM aliases "
+                    "ORDER BY kind, canonical, alias"
+                ).fetchall()
+            ]
 
     # ------------------------------------------------------------------ sync
     def sync(self, tickets: Sequence[Ticket]) -> Dict[str, int]:
@@ -94,13 +323,16 @@ class MatchStore:
                 ).fetchone()
                 if existing is None:
                     values = [row[name] for name in _COLUMNS] + [int(time.time())]
-                    self._conn.execute(
+                    cursor = self._conn.execute(
                         "INSERT INTO tickets (" + ",".join(_COLUMNS) + ",created_at) VALUES ("
                         + ",".join("?" * (len(_COLUMNS) + 1)) + ")",
                         values,
                     )
+                    self._add_sources(int(cursor.lastrowid or 0), ticket)
                     new += 1
                     continue
+                # المصدر يُحفظ حتى لو كان الصف موجوداً (نفس التوقع من قناة أخرى)
+                self._add_sources(int(existing["id"]), ticket)
                 if int(existing["fixed"]) == 1:
                     continue
                 current = self._conn.execute(
@@ -116,6 +348,12 @@ class MatchStore:
                         values[name] = new_val or old
                 if current is not None and current["confidence"] == "high":
                     values["confidence"] = "high"
+                if current is not None:
+                    values["match_key"] = match_key_for(
+                        str(values.get("home") or current["home"]),
+                        str(values.get("away") or current["away"]),
+                        str(values.get("date") or current["date"]),
+                    )
                 assignments = ",".join(f"{name}=?" for name in values)
                 self._conn.execute(
                     f"UPDATE tickets SET {assignments} WHERE id=?",
@@ -272,6 +510,8 @@ class MatchStore:
                     f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
                     list(values.values()) + [shown_at, fixed, keeper["id"]],
                 )
+                # المصادر تُنقل إلى الصف الباقي قبل حذف الصفوف المكرّرة
+                self._move_sources(int(keeper["id"]), [int(extra["id"]) for extra in cluster[1:]])
                 for extra in cluster[1:]:
                     self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
                     removed += 1
@@ -345,6 +585,7 @@ class MatchStore:
             f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
             list(values.values()) + [shown_at, int(keeper.get("fixed") or 0), keeper["id"]],
         )
+        self._move_sources(int(keeper["id"]), [int(extra["id"]) for extra in group[1:]])
         for extra in group[1:]:
             self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
             removed += 1

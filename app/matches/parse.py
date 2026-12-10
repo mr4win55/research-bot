@@ -481,6 +481,10 @@ def parse_ticket(raw: str, image: str, channel: str, msg_key: str, posted: str =
         ticket = _ticket_from_caption(caption, channel, msg_key, fallback_date)
         if ticket:
             tickets.append(ticket)
+    # كل تذكرة تحتفظ بمصدرها الكامل (قناة + رسالة + وقت النشر)
+    for ticket in tickets:
+        ticket.extra["posted"] = posted
+        ticket.sources = [ticket.source()]
     return tickets
 
 
@@ -500,8 +504,11 @@ def append_channel(current: str, channel: str, limit: int = 200) -> str:
 
 
 def merge_duplicate(base: Ticket, extra: Ticket) -> None:
-    """يدمج تذكرة مكرّرة: يجمع القنوات ويكمل الحقول الفارغة."""
+    """يدمج تذكرة مكرّرة: يجمع القنوات والمصادر ويكمل الحقول الفارغة."""
     base.channel = append_channel(base.channel, extra.channel)
+    for source in extra.sources or [extra.source()]:
+        if source not in base.sources:
+            base.sources.append(source)
     for name in _FILL_FIELDS:
         if name == "home" or name == "away":
             continue
