@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from app.config import Settings
 from app.matches.model import Ticket
+from app.matches.parse import append_channel
 
 logger = logging.getLogger(__name__)
 
@@ -102,10 +103,23 @@ class MatchStore:
                     continue
                 if int(existing["fixed"]) == 1:
                     continue
-                assignments = ",".join(f"{name}=?" for name in _COLUMNS[1:])
+                current = self._conn.execute(
+                    "SELECT * FROM tickets WHERE id=?", (existing["id"],)
+                ).fetchone()
+                values: Dict[str, Any] = {}
+                for name in _COLUMNS[1:]:
+                    old = str(current[name] or "").strip() if current else ""
+                    new = str(row[name] or "").strip()
+                    if name == "channel":
+                        values[name] = append_channel(old, new)
+                    else:
+                        values[name] = new or old
+                if current is not None and current["confidence"] == "high":
+                    values["confidence"] = "high"
+                assignments = ",".join(f"{name}=?" for name in values)
                 self._conn.execute(
                     f"UPDATE tickets SET {assignments} WHERE id=?",
-                    [row[name] for name in _COLUMNS[1:]] + [existing["id"]],
+                    list(values.values()) + [existing["id"]],
                 )
                 updated += 1
             self._conn.commit()
@@ -139,6 +153,70 @@ class MatchStore:
         with self._lock:
             assert self._conn is not None
             return [dict(row) for row in self._conn.execute(sql, params).fetchall()]
+
+    def merge_duplicates(self) -> int:
+        """يدمج الصفوف المكررة: نفس المباراة ونفس التوقع.
+
+        يحتفظ بالصف الأكثر اكتمالاً، ويجمع أسماء القنوات، ويحذف الباقي.
+        يعيد عدد الصفوف المحذوفة.
+        """
+        with self._lock:
+            assert self._conn is not None
+            rows = [dict(row) for row in self._conn.execute("SELECT * FROM tickets")]
+            groups: Dict[tuple, List[Dict[str, Any]]] = {}
+            for row in rows:
+                home = str(row.get("home") or "").strip().lower()
+                away = str(row.get("away") or "").strip().lower()
+                pick = str(row.get("pick") or row.get("market") or "").strip().lower()
+                if not (home or away):
+                    continue
+                key = (str(row.get("date") or "").strip(), home, away, pick)
+                groups.setdefault(key, []).append(row)
+
+            removed = 0
+            for group in groups.values():
+                if len(group) < 2:
+                    continue
+                group.sort(key=self._completeness, reverse=True)
+                keeper = group[0]
+                channel = str(keeper.get("channel") or "")
+                shown_at = int(keeper.get("shown_at") or 0)
+                values = {name: keeper.get(name) for name in _COLUMNS[1:]}
+                for extra in group[1:]:
+                    channel = append_channel(channel, str(extra.get("channel") or ""))
+                    shown_at = max(shown_at, int(extra.get("shown_at") or 0))
+                    for name in _COLUMNS[1:]:
+                        if name == "channel":
+                            continue
+                        if not str(values.get(name) or "").strip() and str(extra.get(name) or "").strip():
+                            values[name] = extra.get(name)
+                    if extra.get("confidence") == "high":
+                        values["confidence"] = "high"
+                    if int(extra.get("fixed") or 0) == 1:
+                        keeper["fixed"] = 1
+                values["channel"] = channel[:200]
+                assignments = ",".join(f"{name}=?" for name in values)
+                self._conn.execute(
+                    f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
+                    list(values.values()) + [shown_at, int(keeper.get("fixed") or 0), keeper["id"]],
+                )
+                for extra in group[1:]:
+                    self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
+                    removed += 1
+            if removed:
+                self._conn.commit()
+            return removed
+
+    @staticmethod
+    def _completeness(row: Dict[str, Any]) -> int:
+        """كم حقل مفيد في الصف؟ (للاحتفاظ بالأكمل عند الدمج)"""
+        fields = ("date", "time", "league", "home", "away", "pick", "odds", "country")
+        score = sum(1 for name in fields if str(row.get(name) or "").strip())
+        if str(row.get("confidence") or "") == "high":
+            score += 2
+        if int(row.get("fixed") or 0) == 1:
+            score += 3
+        return score
 
     def dates(self) -> List[str]:
         """التواريخ المتاحة في القاعدة."""

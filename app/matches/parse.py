@@ -446,9 +446,36 @@ def parse_ticket(raw: str, image: str, channel: str, msg_key: str, posted: str =
     return tickets
 
 
+_FILL_FIELDS = ("time", "country", "league", "home", "away", "market", "pick", "odds")
+
+
+def append_channel(current: str, channel: str, limit: int = 200) -> str:
+    """يضيف اسم قناة إلى قائمة القنوات بلا تكرار."""
+    channel = (channel or "").strip()
+    if not channel:
+        return current
+    parts = [part.strip() for part in (current or "").split("،") if part.strip()]
+    if channel in parts:
+        return current
+    parts.append(channel)
+    return "، ".join(parts)[:limit]
+
+
+def merge_duplicate(base: Ticket, extra: Ticket) -> None:
+    """يدمج تذكرة مكرّرة: يجمع القنوات ويكمل الحقول الفارغة."""
+    base.channel = append_channel(base.channel, extra.channel)
+    for name in _FILL_FIELDS:
+        if name == "home" or name == "away":
+            continue
+        if not str(getattr(base, name) or "").strip() and str(getattr(extra, name) or "").strip():
+            setattr(base, name, getattr(extra, name))
+    if base.confidence != "high" and extra.confidence == "high":
+        base.confidence = "high"
+
+
 def parse_messages(messages: Iterable[Dict[str, Any]]) -> List[Ticket]:
-    """يحوّل رسائل الأرشيف إلى تذاكر بلا تكرار."""
-    seen: set = set()
+    """يحوّل رسائل الأرشيف إلى تذاكر، بتذكرة واحدة لكل مباراة وتوقع."""
+    by_key: Dict[str, Ticket] = {}
     out: List[Ticket] = []
     for message in messages:
         channel = str(message.get("channel") or "")
@@ -460,10 +487,12 @@ def parse_messages(messages: Iterable[Dict[str, Any]]) -> List[Ticket]:
             msg_key,
             str(message.get("posted") or ""),
         ):
-            key = f"{ticket.dedupe_key()}|{ticket.channel}"
-            if key in seen:
+            key = ticket.dedupe_key()
+            existing = by_key.get(key)
+            if existing is not None:
+                merge_duplicate(existing, ticket)
                 continue
-            seen.add(key)
+            by_key[key] = ticket
             out.append(ticket)
     return out
 

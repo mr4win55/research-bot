@@ -32,8 +32,13 @@ class Ticket:
     extra: Dict[str, Any] = field(default_factory=dict)
 
     def dedupe_key(self) -> str:
-        """مفتاح منع التكرار: نفس المباراة ونفس التوقع من نفس القناة."""
-        parts = [self.date, self.home.lower(), self.away.lower(), self.market, self.odds]
+        """مفتاح منع التكرار: نفس المباراة ونفس التوقع، من أي قناة."""
+        parts = [
+            self.date,
+            self.home.lower(),
+            self.away.lower(),
+            (self.pick or self.market).lower(),
+        ]
         return "|".join(p.strip() for p in parts)
 
     def missing(self) -> List[str]:

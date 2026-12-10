@@ -113,7 +113,7 @@ def test_store_sync_and_shown(settings: Settings) -> None:
     """الحفظ مرة واحدة، والمعروض لا يعود في العرض التالي."""
     store = MatchStore(settings)
     try:
-        result = store.sync([_ticket(), _ticket(odds="2.10")])
+        result = store.sync([_ticket(), _ticket(pick="X", odds="2.10")])
         assert result["new"] == 2
         assert len(store.rows()) == 2
         store.mark_shown([row["id"] for row in store.rows()])
@@ -207,6 +207,54 @@ def test_table_command_uses_archive(settings: Settings, tmp_path: Any) -> None:
     archive.close()
     state.close()
     bot.match_store.close()
+
+
+def test_same_bet_from_two_channels_is_one_ticket() -> None:
+    """نفس المباراة والتوقع من قناتين = تذكرة واحدة بأسماء القناتين."""
+    messages = [
+        {"raw": "توقع", "image": FRENCH_IMAGE, "channel": "قناة أ", "msg_key": "1"},
+        {"raw": "توقع", "image": FRENCH_IMAGE, "channel": "قناة ب", "msg_key": "2"},
+    ]
+    tickets = parse_messages(messages)
+    assert len(tickets) == 1
+    assert "قناة أ" in tickets[0].channel
+    assert "قناة ب" in tickets[0].channel
+
+
+def test_store_merges_same_bet_with_other_odds(settings: Settings) -> None:
+    """نفس التوقع بأسعار مختلفة يُدمج في صف واحد."""
+    store = MatchStore(settings)
+    try:
+        store.sync(
+            [
+                Ticket(date="2026-12-06", home="A", away="B", pick="1", odds="1.50", channel="قناة أ"),
+                Ticket(date="2026-12-06", home="A", away="B", pick="1", odds="1.62", channel="قناة ب"),
+            ]
+        )
+        rows = store.rows(include_shown=True)
+        assert len(rows) == 1
+        assert "قناة أ" in rows[0]["channel"] and "قناة ب" in rows[0]["channel"]
+    finally:
+        store.close()
+
+
+def test_merge_duplicates_removes_old_rows(settings: Settings) -> None:
+    """صفوف قديمة بنفس المباراة والتوقع تُدمج بحقولها وقنواتها."""
+    store = MatchStore(settings)
+    try:
+        store.sync(
+            [
+                Ticket(date="2026-12-06", home="A", away="B", pick="1", odds="1.50", time="", channel="قناة أ"),
+                Ticket(date="2026-12-06", home="A", away="B", pick="1", odds="", time="18:00", channel="قناة ب"),
+            ]
+        )
+        removed = store.merge_duplicates()
+        rows = store.rows(include_shown=True)
+        assert removed == 0  # sync دمجها أصلاً
+        assert len(rows) == 1
+        assert rows[0]["time"] == "18:00"
+    finally:
+        store.close()
 
 
 def test_render_chunks() -> None:

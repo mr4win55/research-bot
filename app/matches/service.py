@@ -27,6 +27,7 @@ class TicketService:
         messages = read_archive_messages(self.settings)
         tickets = parse_messages(messages)
         result = self.store.sync(tickets)
+        result["merged"] = self.store.merge_duplicates()
         result["messages"] = len(messages)
         result["parsed"] = len(tickets)
         self.last_refresh = result
