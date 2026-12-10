@@ -130,7 +130,7 @@ tests/                  اختبارات pytest بلا شبكة
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env          # ثم ضع TELEGRAM_BOT_TOKEN
-python bot.py                 # أو: python main.py
+bash start.sh                 # أو: python3 main.py
 ```
 
 - بدون `WEBHOOK_URL` يعمل long polling مع منفذ صحة على `PORT`.
@@ -141,7 +141,7 @@ python bot.py                 # أو: python main.py
 1. ارفع المستودع إلى GitHub ثم أنشئ **Blueprint** من `render.yaml`، أو
    أنشئ Web Service يدوياً:
    - Build: `pip install -r requirements.txt`
-   - Start: `python bot.py`
+   - Start: `bash start.sh`
    - Health Check Path: `/`
 2. أضف المتغيرات السرية من لوحة Render (`TELEGRAM_BOT_TOKEN` وغيره).
 3. **مهم للخطة المجانية:** نظام الملفات مؤقت، فتضيع قواعد البيانات عند كل
@@ -160,7 +160,7 @@ python bot.py                 # أو: python main.py
 | --- | --- |
 | Runtime | Python 3.12.3 (`PYTHON_VERSION=3.12.3`) |
 | Build Command | `pip install -r requirements.txt` |
-| Start Command | `python bot.py` (أو `python research_bot_v2.py` للتوافق) |
+| Start Command | `bash start.sh` (أو `python3 research_bot_v2.py` للتوافق) |
 | Health Check Path | `/` |
 | Instance Type | Free |
 | Instances | **1** فقط، لا تزدها أبداً |
@@ -198,8 +198,8 @@ python bot.py                 # أو: python main.py
 5. **لا webhook**: ابقَ على long polling مع منفذ الصحة؛ `WEBHOOK_URL` على
    خدمة واحدة يكفي، ولا داعي له.
 
-> ترقية من النسخة السابقة: أمر التشغيل المفضّل `python bot.py` (أو
-> `python main.py`). ولو كان إعداد النشر القديم يستخدم
+> ترقية من النسخة السابقة: أمر التشغيل المفضّل `bash start.sh` (أو
+> `python3 main.py`). ولو كان إعداد النشر القديم يستخدم
 > `python research_bot_v2.py` فسيظل يعمل: الملف بقي كواجهة توافق رقيقة
 > تستدعي `app.app.main` بلا أي منطق مكرر.
 

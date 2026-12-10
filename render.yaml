@@ -9,8 +9,10 @@ services:
     name: research-bot
     runtime: python
     plan: free
+    # pip وpython3 على مسار Render يخصّان نفس البيئة؛ لا تستخدم python3 -m pip.
     buildCommand: pip install -r requirements.txt
-    startCommand: python bot.py
+    # start.sh يختار مفسّر .venv الذي ثبّت فيه البناء المكتبات.
+    startCommand: bash start.sh
     healthCheckPath: /
     autoDeploy: true
     envVars:
@@ -50,7 +52,7 @@ services:
 #     # لإبقاء staging على فرع منفصل، أزل التعليق واضبط اسم الفرع:
 #     # branch: staging
 #     buildCommand: pip install -r requirements.txt
-#     startCommand: python bot.py
+#     startCommand: bash start.sh
 #     healthCheckPath: /
 #     autoDeploy: true
 #     envVars:
