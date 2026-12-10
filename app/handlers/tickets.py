@@ -26,6 +26,7 @@ MISSING_WORDS = ("ناقص", "ناقصة", "missing")
 FILL_WORDS = ("اكمل", "أكمل", "fill")
 EXPORT_WORDS = ("تصدير", "export", "csv")
 LAST4_WORDS = ("last4", "last", "اخر4", "آخر4", "recent4")
+PULL_WORDS = ("pull", "سحب", "جلب")
 RESET_WORDS = ("اعادة", "إعادة", "reset")
 
 _DATE_ARG = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -237,6 +238,34 @@ class TicketsMixin(HandlerBase):
             [t.dedupe_key() for t in chosen],
         )
 
+    async def cmd_pull(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """/pull — يسحب منشورات القنوات العامة (t.me/s) ويحفظها."""
+        if not self.is_allowed(update):
+            return
+        chat_id = update.effective_chat.id
+        await self.typing(context.bot, chat_id)
+        usernames = getattr(self.settings, "channel_usernames", ()) or ()
+        if not usernames:
+            await self.reply(
+                context.bot, chat_id,
+                "⚠️ لم تُضبط CHANNEL_USERNAMES. أضف أسماء القنوات (بدون @) في متغيرات البيئة.",
+            )
+            return
+        await self.reply(context.bot, chat_id, "⏳ جاري سحب منشورات القنوات…")
+        from app.matches.scrape import pull_channels
+        try:
+            saved = await pull_channels(self.settings, self.archive, self.cloudflare)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("فشل سحب القنوات")
+            await self.reply(context.bot, chat_id, f"⚠️ توقف السحب: {type(exc).__name__}: {exc}"[:300])
+            return
+        refresh = await self._sync()
+        await self.reply(
+            context.bot, chat_id,
+            f"✅ تم حفظ {saved} منشور. القاعدة: {refresh.get('total', 0)} تذكرة.\n"
+            "شغّل `/table` أو `/last4` لعرض التذاكر.",
+        )
+
     async def try_ticket_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE, raw: str
     ) -> bool:
@@ -268,6 +297,10 @@ class TicketsMixin(HandlerBase):
         if name in LAST4_WORDS:
             context.args = args
             await self.cmd_last4(update, context)
+            return True
+        if name in PULL_WORDS:
+            context.args = args
+            await self.cmd_pull(update, context)
             return True
         return False
 

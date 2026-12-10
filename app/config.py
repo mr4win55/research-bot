@@ -80,6 +80,8 @@ class Settings:
     archive_channel_id: Optional[int] = None
     # قنوات التوقعات (منشورات + صور) التي يقرأ منها البوت مباشرة
     source_channel_ids: FrozenSet[int] = frozenset()
+    # أسماء قنوات عامة (username) لسحب منشوراتها عبر t.me/s (بدون اشراف)
+    channel_usernames: Tuple[str, ...] = ()
 
     archive_db_path: str = "secretary.db"
     archive_txt_path: str = "archive_dump.txt"
@@ -163,6 +165,7 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         allowed_chat_ids=_chat_ids(env, "ALLOWED_CHAT_ID"),
         archive_channel_id=_optional_id(env, "ARCHIVE_CHANNEL_ID"),
         source_channel_ids=_chat_ids(env, "SOURCE_CHANNEL_IDS"),
+        channel_usernames=_items(env, "CHANNEL_USERNAMES", ""),
         archive_db_path=_text(env, "ARCHIVE_DB_PATH", "secretary.db"),
         archive_txt_path=_text(env, "ARCHIVE_TXT_PATH", "archive_dump.txt"),
         state_db_path=_text(env, "STATE_DB_PATH", "bot_state.db"),
