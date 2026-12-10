@@ -221,10 +221,16 @@ def _teams_from_text(text: str) -> Tuple[str, str]:
     if match:
         home = _clean(match.group(1)).strip(" .-")
         away = _clean(match.group(2)).strip(" .-")
+        # إزالة بادئة "FIFA" وترتيبات الفرق
+        home = re.sub(r"^\s*FIFA\s*", "", home, flags=re.I).strip(" .-")
+        away = re.sub(r"^\s*FIFA\s*", "", away, flags=re.I).strip(" .-")
         # OCR يدمج عمودين أحياناً: "A VS B A VS B"
         away = re.split(r"\s+(?:VS|vs|Vs|ضد)\b", away)[0].strip(" .-")
         if home and away.startswith(home):
             away = away[len(home) :].strip(" .-")
+        # إزالة تكرار اسم الفريق الأصلي في نهاية away (عمود مدمج)
+        if home and home in away:
+            away = away.split(home)[0].strip(" .-")
         if home and away and not _is_ad(home):
             return home, away
     best: Tuple[int, int, str, str] = (-1, -1, "", "")
