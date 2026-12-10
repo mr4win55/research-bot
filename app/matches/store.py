@@ -109,11 +109,11 @@ class MatchStore:
                 values: Dict[str, Any] = {}
                 for name in _COLUMNS[1:]:
                     old = str(current[name] or "").strip() if current else ""
-                    new = str(row[name] or "").strip()
+                    new_val = str(row[name] or "").strip()
                     if name == "channel":
-                        values[name] = append_channel(old, new)
+                        values[name] = append_channel(old, new_val)
                     else:
-                        values[name] = new or old
+                        values[name] = new_val or old
                 if current is not None and current["confidence"] == "high":
                     values["confidence"] = "high"
                 assignments = ",".join(f"{name}=?" for name in values)
