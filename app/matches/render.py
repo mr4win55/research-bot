@@ -1,43 +1,42 @@
-"""عرض التذاكر كجدول بسيط داخل تيليجرام."""
+"""عرض التذاكر كرسائل تيليجرام (صيغة مبسطة)."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Sequence
+from collections import OrderedDict
+from datetime import datetime
+from typing import Any, Dict, List, Sequence
 
-MAX_ROWS_PER_MESSAGE = 30
-MAX_LINE = 84
+TG_LIMIT = 4096
+BODY_LIMIT = 3800
+SEP = "━━━━━━━━━━"
+
+LEAGUE_FLAGS = {
+    "الدوري الإنجليزي": "🏴󠁧󠁢󠁥󠁮󠁧󠁿",
+    "الدوري الإسباني": "🇪🇸",
+    "الدوري الإيطالي": "🇮🇹",
+    "الدوري الألماني": "🇩🇪",
+    "الدوري الفرنسي": "🇫🇷",
+    "الدوري السعودي": "🇸🇦",
+    "دوري أبطال أوروبا": "🇪🇺",
+}
 
 
-def _cut(text: str, width: int) -> str:
-    """يقصّ نصاً إلى عرض ثابت بلا كسر الكلمة إن أمكن."""
-    clean = " ".join((text or "").split())
-    if len(clean) <= width:
-        return clean
-    return clean[: width - 1].rstrip() + "…"
+def get_flag(league: str) -> str:
+    return LEAGUE_FLAGS.get(league, "🏆")
 
 
 def _short_date(value: str) -> str:
-    """يعرض التاريخ ``MM-DD`` لربح المساحة."""
     parts = (value or "").split("-")
     if len(parts) == 3:
-        return f"{parts[1]}-{parts[2]}"
-    return value or "??-??"
+        return f"{parts[2]}_{parts[1]}"
+    return value or datetime.now().strftime("%d_%m")
 
 
-def _line(row: Dict[str, Any]) -> str:
-    """سطر جدول واحد."""
-    date = _short_date(str(row.get("date") or ""))
-    time = str(row.get("time") or "")[:5] or "--:--"
-    league = _cut(str(row.get("league") or row.get("country") or "?"), 14)
-    home = str(row.get("home") or "?")
-    away = str(row.get("away") or "?")
-    match = _cut(f"{home} - {away}" if away else home, 22)
-    pick = _cut(str(row.get("pick") or "?"), 33)
-    line = f"{date} {time} {league:<14} {match:<22} {pick}"
-    line = line[:MAX_LINE].rstrip()
-    if row.get("confidence") == "low" or row.get("note"):
-        line += " ⚠"
-    return line
+def _date_str(rows: Sequence[Dict[str, Any]]) -> str:
+    dates = {str(row.get("date") or "") for row in rows if row.get("date")}
+    if len(dates) == 1:
+        return _short_date(next(iter(dates)))
+    return datetime.now().strftime("%d_%m")
 
 
 def render_table(
@@ -45,28 +44,52 @@ def render_table(
     title: str,
     footer: str = "",
 ) -> List[str]:
-    """يبني رسائل الجدول، كل رسالة داخل كتلة ثابتة العرض."""
+    """يبني رسائل التذاكر (صيغة مبسطة)، كل رسالة أقل من 4096 حرف."""
     if not rows:
         return [title + "\n\nلا توجد تذاكر لعرضها."]
-    header = f"{'DATE':<5} {'TIME':<5} {'LEAGUE':<14} {'MATCH':<22} {'PICKS'}"
+
+    date_str = _date_str(rows)
+
+    groups: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
+    for m in rows:
+        league = str(m.get("league") or m.get("country") or "؟")
+        groups.setdefault(league, []).append(m)
+
+    bodies: List[str] = []
+    cur = ""
+    for league, items in groups.items():
+        league_line = f"{get_flag(league)} {league}\n"
+        first_in_group = True
+        for m in items:
+            pick = str(m.get("pick") or "؟")
+            if m.get("confidence") == "low" or m.get("note"):
+                pick = pick + " ⚠"
+            line = f"⚽ {m.get('home', '؟')} × {m.get('away', '؟')} ✅ {pick}\n"
+            prefix = league_line if first_in_group else ""
+            if cur and len(cur) + len(prefix) + len(line) > BODY_LIMIT:
+                bodies.append(cur)
+                cur = ""
+                prefix = league_line
+            cur += prefix + line
+            first_in_group = False
+        cur += "\n"
+    if cur.strip():
+        bodies.append(cur)
+
+    total = len(rows)
+    n = len(bodies)
     messages: List[str] = []
-    for start in range(0, len(rows), MAX_ROWS_PER_MESSAGE):
-        chunk = rows[start : start + MAX_ROWS_PER_MESSAGE]
-        body = ["```", header, "-" * min(len(header), MAX_LINE)]
-        body.extend(_line(row) for row in chunk)
-        body.append("```")
-        head = title
-        if len(rows) > MAX_ROWS_PER_MESSAGE:
-            head += f" ({start + 1}–{start + len(chunk)} من {len(rows)})"
-        text = head + "\n\n" + "\n".join(body)
-        if footer and start + MAX_ROWS_PER_MESSAGE >= len(rows):
-            text += "\n\n" + footer
-        messages.append(text)
+    for i, body in enumerate(bodies, start=1):
+        part = f" | الجزء {i}/{n}" if n > 1 else ""
+        header = f"🎫 تذاكر {date_str}{part}\n{SEP}\n"
+        foot = f"{SEP}\n📊 {total}" if i == n else SEP
+        messages.append(header + body.rstrip() + "\n" + foot)
+    if footer:
+        messages[-1] = messages[-1] + "\n\n" + footer
     return messages
 
 
 def render_missing(rows: Sequence[Dict[str, Any]]) -> str:
-    """قائمة التذاكر التي تحتاج إكمالاً."""
     if not rows:
         return "✅ لا توجد تذاكر ناقصة. كل الحقول مكتملة."
     lines = ["📝 **تذاكر تحتاج إكمالاً (%d):**" % len(rows)]
@@ -87,7 +110,6 @@ def render_missing(rows: Sequence[Dict[str, Any]]) -> str:
 
 
 def summarize(rows: Sequence[Dict[str, Any]]) -> str:
-    """سطر ملخص: العدد، التواريخ، والدوريات."""
     if not rows:
         return ""
     dates = sorted({str(row.get("date") or "") for row in rows if row.get("date")})
@@ -105,4 +127,4 @@ def summarize(rows: Sequence[Dict[str, Any]]) -> str:
     return " | ".join(parts) + "\n⚠ = اسم فريق أو دوري يحتاج مراجعة (`/fill`)"
 
 
-__all__ = ["render_table", "render_missing", "summarize"]
+__all__ = ["render_table", "render_missing", "summarize", "get_flag"]
