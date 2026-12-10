@@ -146,7 +146,8 @@ class MatchStore:
         sql = "SELECT * FROM tickets"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY date, time, league, id"
+        # الوقت الفارغ في آخر اليوم، ثم الدوري ثم الفريق
+        sql += " ORDER BY date, (time=''), time, league, home, id"
         if limit:
             sql += " LIMIT ?"
             params.append(limit)
@@ -167,45 +168,82 @@ class MatchStore:
             for row in rows:
                 home = str(row.get("home") or "").strip().lower()
                 away = str(row.get("away") or "").strip().lower()
-                pick = str(row.get("pick") or row.get("market") or "").strip().lower()
                 if not (home or away):
                     continue
-                key = (str(row.get("date") or "").strip(), home, away, pick)
+                # ترتيب الفريقين يُلغى: Bayern - Real Madrid = Real Madrid - Bayern
+                key = (str(row.get("date") or "").strip(), tuple(sorted((home, away))))
                 groups.setdefault(key, []).append(row)
 
             removed = 0
-            for group in groups.values():
-                if len(group) < 2:
-                    continue
-                group.sort(key=self._completeness, reverse=True)
-                keeper = group[0]
-                channel = str(keeper.get("channel") or "")
-                shown_at = int(keeper.get("shown_at") or 0)
-                values = {name: keeper.get(name) for name in _COLUMNS[1:]}
-                for extra in group[1:]:
-                    channel = append_channel(channel, str(extra.get("channel") or ""))
-                    shown_at = max(shown_at, int(extra.get("shown_at") or 0))
-                    for name in _COLUMNS[1:]:
-                        if name == "channel":
-                            continue
-                        if not str(values.get(name) or "").strip() and str(extra.get(name) or "").strip():
-                            values[name] = extra.get(name)
-                    if extra.get("confidence") == "high":
-                        values["confidence"] = "high"
-                    if int(extra.get("fixed") or 0) == 1:
-                        keeper["fixed"] = 1
-                values["channel"] = channel[:200]
-                assignments = ",".join(f"{name}=?" for name in values)
-                self._conn.execute(
-                    f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
-                    list(values.values()) + [shown_at, int(keeper.get("fixed") or 0), keeper["id"]],
-                )
-                for extra in group[1:]:
-                    self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
-                    removed += 1
+            for same_match in groups.values():
+                for group in self._split_by_pick(same_match):
+                    removed += self._merge_group(group)
             if removed:
                 self._conn.commit()
             return removed
+
+    def _split_by_pick(
+        self, rows: List[Dict[str, Any]]
+    ) -> List[List[Dict[str, Any]]]:
+        """يقسّم صفوف نفس المباراة بحسب التوقع، ويضم التوقع الفارغ لتوأمه."""
+        by_pick: Dict[str, List[Dict[str, Any]]] = {}
+        empty: List[Dict[str, Any]] = []
+        for row in rows:
+            pick = str(row.get("pick") or row.get("market") or "").strip().lower()
+            if pick:
+                by_pick.setdefault(pick, []).append(row)
+            else:
+                empty.append(row)
+        for row in empty:
+            odds = str(row.get("odds") or "").strip()
+            twin = next(
+                (
+                    group
+                    for group in by_pick.values()
+                    if len(group) == 1
+                    and odds
+                    and str(group[0].get("odds") or "").strip() == odds
+                ),
+                None,
+            )
+            if twin is not None:
+                twin.append(row)
+            else:
+                by_pick.setdefault("", []).append(row)
+        return list(by_pick.values())
+
+    def _merge_group(self, group: List[Dict[str, Any]]) -> int:
+        """يدمج مجموعة صفوف في صف واحد، ويعيد عدد المحذوف."""
+        if len(group) < 2:
+            return 0
+        removed = 0
+        group = sorted(group, key=self._completeness, reverse=True)
+        keeper = group[0]
+        channel = str(keeper.get("channel") or "")
+        shown_at = int(keeper.get("shown_at") or 0)
+        values = {name: keeper.get(name) for name in _COLUMNS[1:]}
+        for extra in group[1:]:
+            channel = append_channel(channel, str(extra.get("channel") or ""))
+            shown_at = max(shown_at, int(extra.get("shown_at") or 0))
+            for name in _COLUMNS[1:]:
+                if name == "channel":
+                    continue
+                if not str(values.get(name) or "").strip() and str(extra.get(name) or "").strip():
+                    values[name] = extra.get(name)
+            if extra.get("confidence") == "high":
+                values["confidence"] = "high"
+            if int(extra.get("fixed") or 0) == 1:
+                keeper["fixed"] = 1
+        values["channel"] = channel[:200]
+        assignments = ",".join(f"{name}=?" for name in values)
+        self._conn.execute(
+            f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
+            list(values.values()) + [shown_at, int(keeper.get("fixed") or 0), keeper["id"]],
+        )
+        for extra in group[1:]:
+            self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
+            removed += 1
+        return removed
 
     @staticmethod
     def _completeness(row: Dict[str, Any]) -> int:

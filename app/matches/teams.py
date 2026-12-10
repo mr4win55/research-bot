@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Optional, Tuple
 
 from app.text import norm
@@ -35,6 +36,9 @@ _NOISE = (
 
 _PUNCT = re.compile(r"[^\w\u0600-\u06FF ]+")
 _SPACES = re.compile(r"\s+")
+
+# كلمات وصل تختلف بين الصيغ: Atlético de Madrid = Atletico Madrid
+_CONNECTORS = {"de", "del", "do", "da", "dos", "das", "el", "la", "the", "of"}
 
 # الاسم الإنجليزي الرسمي ← كل الأسماء التي تعني نفس الفريق
 _TEAMS = {
@@ -131,6 +135,15 @@ _TEAMS = {
     "Wydad Athletic Club": ("الوداد", "الوداد الرياضي", "wydad", "wydad athletic club"),
     "Raja Casablanca": ("الرجاء", "الرجاء البيضاوي", "raja", "raja casablanca"),
     "Renaissance Zemamra": ("نهضة الزمامرة", "renaissance zemamra", "zemamra"),
+    "Gremio": ("غريميو", "gremio", "grêmio", "gremio porto alegrense"),
+    "Vitoria Guimaraes": ("فيتوريا غيماريش", "vitoria guimaraes", "vitória guimarães"),
+    "Estoril": ("إستوريل", "estoril", "estoril praia"),
+    "Elversberg": ("إلفرسبيرغ", "elversberg", "sv elversberg"),
+    "Atletico Nacional": ("اتليتيكو ناسيونال", "أتليتيكو ناسيونال", "atletico nacional"),
+    "Santa Fe": ("سانتا في", "santa fe", "independiente santa fe"),
+    "America de Cali": ("امريكا كالي", "america de cali"),
+    "Millonarios": ("ميلوناريوس", "millonarios"),
+    "VfB Stuttgart": ("شتوتغارت", "vfb stuttgart", "stuttgart"),
     "FAR Rabat": ("الجيش الملكي", "far rabat", "as far"),
     "Maghreb de Fes": ("المغرب الفاسي", "maghreb de fes", "mas fes"),
     "RS Berkane": ("النهضة البركانية", "rs berkane", "renaissance berkane"),
@@ -189,9 +202,15 @@ _COUNTRIES = {
 _ALIAS_INDEX = {}
 
 
+def _fold(text: str) -> str:
+    """يزيل الحركات اللاتينية: Atlético ← Atletico."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def _key(name: str) -> str:
     """يطبّع اسماً للمقارنة: بلا تشكيل ولا رموز ولا كلمات نادي/FC."""
-    text = norm(name or "").replace("&", " و ")
+    text = norm(_fold(name or "")).replace("&", " و ")
     text = _PUNCT.sub(" ", text)
     text = _SPACES.sub(" ", text).strip()
     for noise in _NOISE:
@@ -199,7 +218,8 @@ def _key(name: str) -> str:
             return ""
         if text.startswith(noise + " "):
             text = text[len(noise) + 1 :].strip()
-    return text
+    words = [word for word in text.split() if word not in _CONNECTORS]
+    return " ".join(words)
 
 
 def _build_index() -> None:

@@ -257,6 +257,30 @@ def test_merge_duplicates_removes_old_rows(settings: Settings) -> None:
         store.close()
 
 
+def test_reversed_teams_are_one_ticket(settings: Settings) -> None:
+    """نفس المباراة بترتيب معكوس تُدمج في صف واحد."""
+    store = MatchStore(settings)
+    try:
+        store.sync(
+            [
+                Ticket(date="2026-12-06", home="Real Madrid", away="Bayern Munich", pick="BTTS", odds="2.91", channel="قناة أ"),
+                Ticket(date="2026-12-06", home="Bayern Munich", away="Real Madrid", pick="BTTS", odds="2.91", channel="قناة ب"),
+            ]
+        )
+        assert len(store.rows(include_shown=True)) == 2
+        removed = store.merge_duplicates()
+        assert removed == 1
+        assert len(store.rows(include_shown=True)) == 1
+    finally:
+        store.close()
+
+
+def test_atletico_with_connector_same_team() -> None:
+    """Atlético de Madrid وAtletico Madrid فريق واحد."""
+    assert canonical_team("Atlético de Madrid")[0] == "Atletico Madrid"
+    assert canonical_team("Atletico Madrid")[0] == "Atletico Madrid"
+
+
 def test_render_chunks() -> None:
     """الجدول يُقسَّم إلى رسائل قصيرة."""
     rows: List[Dict[str, Any]] = [
