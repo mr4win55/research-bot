@@ -15,7 +15,13 @@ from app.ai.cloudflare import CloudflareAIClient
 from app.ai.gemini import GeminiClient
 from app.config import Settings
 from app.matches.store import MatchStore
-from app.matches.teams import canonical_league, canonical_team
+from app.matches.teams import (
+    _COUNTRIES,
+    _LEAGUES,
+    canonical_country,
+    canonical_league,
+    canonical_team,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -209,9 +215,14 @@ class Enricher:
         الموديل قد يخترع موعداً بلا مصدر.
         """
         out: Dict[str, str] = {}
+        _MARKETS = {"1", "X", "2", "1X", "X2", "12", "BTTS", "TOTAL", "AH", "DC", "CS"}
         for name in ("date", "time", "pick", "market"):
             value = str(fix.get(name) or "").strip()
             if value and not str(row.get(name) or "").strip():
+                if name == "market":
+                    if value.upper() not in _MARKETS:
+                        continue
+                    value = value.upper()
                 if name == "date":
                     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
                         continue
@@ -222,10 +233,14 @@ class Enricher:
                 out[name] = value
         league = str(fix.get("league") or "").strip()
         if league and not str(row.get("league") or "").strip():
-            out["league"] = canonical_league(league)
+            canon = canonical_league(league)
+            if canon in _LEAGUES or (league.isascii() and len(league) >= 3):
+                out["league"] = canon
         country = str(fix.get("country") or "").strip()
         if country and not str(row.get("country") or "").strip():
-            out["country"] = country
+            canon = canonical_country(country)
+            if canon in _COUNTRIES:
+                out["country"] = canon
         for name in ("home", "away"):
             value = str(fix.get(name) or "").strip()
             current = str(row.get(name) or "").strip()

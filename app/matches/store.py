@@ -347,8 +347,8 @@ class MatchStore:
         """التذاكر التي فيها حقل ناقص، من الأقل اكتمالاً أولاً."""
         sql = (
             "SELECT * FROM tickets WHERE fixed=0 AND (home='' OR away='' OR date='' "
-            "OR pick='' OR note<>'' OR league='') "
-            "ORDER BY (date='')+(home='')+(away='')+(pick=''), shown_at, id LIMIT ?"
+            "OR pick='' OR country='' OR league='') "
+            "ORDER BY (country='')+(league='')+(date='')+(home='')+(away='')+(pick=''), shown_at, id LIMIT ?"
         )
         with self._lock:
             assert self._conn is not None

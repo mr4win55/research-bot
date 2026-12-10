@@ -36,7 +36,7 @@ _DATE_FR = re.compile(r"(\d{1,2})\s+([A-Za-zéûôàèÉ]{3,10})\.?\s+(\d{4})\s*
 _TIME = re.compile(r"(\d{1,2}[:.]\d{2})\s*(AM|PM|am|pm|م|ص)?", re.U)
 
 _LEAGUE = re.compile(
-    r"(Football|كرة\s*القدم)\s*[.٫]\s*([^.٫\n]{2,30}?)\s*[.٫]\s*([A-Za-z\u0600-\u06FF0-9 '\-]{3,45})",
+    r"(Football|Soccer|كرة\s*القدم)\s*[.٫:|\-]\s*([^.٫:\n|\-]{2,30}?)\s*[.٫:|\-]\s*([A-Za-z\u0600-\u06FF0-9 '\-]{3,45})",
     re.I,
 )
 _LETTER = r"A-Za-zÀ-ÿ\u0600-\u06FF"
@@ -248,6 +248,17 @@ def _teams_from_text(text: str) -> Tuple[str, str]:
     return best[2], best[3]
 
 
+_LEAGUE_COUNTRY = {
+    "Bundesliga": "Germany", "Categoria Primera A": "Colombia",
+    "Copa do Brasil": "Brazil", "Eerste Divisie": "Netherlands",
+    "Eredivisie": "Netherlands", "La Liga": "Spain",
+    "Liga 1": "Romania", "Ligue 2": "France",
+    "National Premier League": "Jamaica", "Premier League": "England",
+    "Primeira Liga": "Portugal", "Primera B": "Chile",
+    "Primera Division": "Bolivia", "Second Division B": "Egypt",
+    "Serie A": "Italy", "دوري السوبر": "Turkey",
+}
+
 def _league_of(segment: str, before: str) -> Tuple[str, str]:
     """يعيد ``(البلد، الدوري)`` من المقطع أو من السطر الذي قبله مباشرة.
 
@@ -262,10 +273,15 @@ def _league_of(segment: str, before: str) -> Tuple[str, str]:
         if match:
             country = canonical_country(_clean(match.group(2)))
             league = canonical_league(_clean(match.group(3)))
+            if not country and league:
+                country = canonical_country(_LEAGUE_COUNTRY.get(league, ""))
             return country, league
-    match = _COUNTRY_HINT.search(segment)
-    if match:
-        return canonical_country(match.group(1)), ""
+    # محاولة: تلميح بلد متبوعاً بدوري في السطر التالي
+    hint = _COUNTRY_HINT.search(segment)
+    if hint:
+        country = canonical_country(hint.group(1))
+        # ابحث عن كلمة big-caps بعد التلميح
+        return country, ""
     return "", ""
 
 
