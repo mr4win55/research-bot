@@ -186,30 +186,56 @@ class TicketsMixin(HandlerBase):
             from app.matches.source import read_archive_messages
             from app.matches.parse import parse_messages
             msgs = read_archive_messages(settings)
-            tickets = parse_messages(msgs)
-            return tickets[-4:]
+            return parse_messages(msgs)
 
         tickets = await run_db(_extract, self.tickets.settings)
-        # إزالة التكرار داخل الـ4 (نفس التوقع لا يُعرض مرتين)
-        seen_keys = set()
-        distinct = []
-        for t in tickets:
+        shown = await run_db(self.tickets.store.shown_dedupe_keys)
+
+        # اختيار آخر 4 غير معروضة (من النهاية)، مع إزالة التكرار
+        chosen: list = []
+        seen_keys: set = set()
+        for t in reversed(tickets):
             k = t.dedupe_key()
             if k in seen_keys:
                 continue
+            if k in shown:
+                continue
             seen_keys.add(k)
-            distinct.append(t)
-        rows = [t.as_row() for t in distinct]
+            chosen.append(t)
+            if len(chosen) == 4:
+                break
+        chosen.reverse()
+
+        # fallback: إذا كلها معروضة، أظهر آخر 4 خام (مميزة)
+        if not chosen:
+            chosen = []
+            seen_keys = set()
+            for t in reversed(tickets):
+                k = t.dedupe_key()
+                if k in seen_keys:
+                    continue
+                seen_keys.add(k)
+                chosen.append(t)
+                if len(chosen) == 4:
+                    break
+            chosen.reverse()
+
+        rows = [t.as_row() for t in chosen]
         if not rows:
             await self.reply(
                 context.bot, chat_id,
-                "📭 لا توجد تذاكر في آخر 4.",
+                "📭 لا توجد تذاكر في الأرشيف.",
             )
             return
         title = "🎟 **آخر 4 تذاكر من الأرشيف**"
         messages = render_table(rows, title, "")
         for chunk in messages:
             await self.reply(context.bot, chat_id, chunk)
+        # علّمها كمعروضة لتقدم الاستدعاءات اللاحقة
+        await run_db(
+            self.tickets.store.mark_shown_by_keys,
+            [t.dedupe_key() for t in chosen],
+        )
 
     async def try_ticket_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE, raw: str

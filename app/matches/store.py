@@ -135,6 +135,29 @@ class MatchStore:
             assert self._conn is not None
             return {str(row[0]) for row in self._conn.execute("SELECT dedupe_key FROM tickets")}
 
+    def shown_dedupe_keys(self) -> set:
+        """مفاتيح التذاكر التي عُرضت سابقاً (shown_at != 0)."""
+        with self._lock:
+            assert self._conn is not None
+            return {str(row[0]) for row in self._conn.execute("SELECT dedupe_key FROM tickets WHERE shown_at > 0")}
+
+    def mark_shown_by_keys(self, keys: List[str]) -> int:
+        """يعيّن shown_at للصفوف whose dedupe_key in keys. Returns count."""
+        if not keys:
+            return 0
+        count = 0
+        with self._lock:
+            assert self._conn is not None
+            now = int(time.time())
+            for k in keys:
+                cur = self._conn.execute(
+                    "UPDATE tickets SET shown_at=? WHERE dedupe_key=? AND shown_at=0",
+                    (now, k),
+                )
+                count += cur.rowcount
+            self._conn.commit()
+        return count
+
     def rows(
         self,
         date: str = "",
