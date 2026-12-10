@@ -32,12 +32,18 @@ services:
         sync: false
       - key: USE_CF_FORMAT
         value: "1"
+      # بحث ويب مجاني بلا مفاتيح (Google News / Bing / ويكيبيديا)
+      - key: WEB_SEARCH
+        value: "1"
+      - key: WEB_RESULT_LIMIT
+        value: "6"
       - key: ARCHIVE_SCAN_LIMIT
         value: "5000"
+      # الحد المجاني الحقيقي: 20 طلباً لكل موديل يومياً
       - key: GEMINI_DAILY_REQ_LIMIT
-        value: "250"
+        value: "20"
       - key: GEMINI_MONTHLY_REQ_LIMIT
-        value: "5000"
+        value: "500"
       - key: CF_DAILY_NEURON_LIMIT
         value: "10000"
       # أثناء النشر تعمل نسختان: انتظر بدل الخروج بخطأ Conflict

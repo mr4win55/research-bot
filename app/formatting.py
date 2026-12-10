@@ -127,6 +127,15 @@ def render_archive(res: Dict[str, Any], query: str) -> Tuple[str, bool]:
     return "\n".join(out).strip(), found
 
 
+PROVIDER_NAMES = {
+    "google-news": "أخبار Google",
+    "bing-web": "Bing",
+    "bing-news": "أخبار Bing",
+    "wikipedia": "ويكيبيديا",
+    "gemini": "Gemini + Google Search",
+}
+
+
 def render_ext(ext: Dict[str, Any]) -> str:
     """ينسّق نتيجة البحث الخارجي ومصادره."""
     if not ext.get("ok"):
@@ -135,7 +144,11 @@ def render_ext(ext: Dict[str, Any]) -> str:
             + esc(ext.get("error") or "غير متاح")
             + ")."
         )
-    out = ["🌐 **ثانياً — البحث الخارجي:**", esc((ext.get("text") or "")[:2600])]
+    provider = PROVIDER_NAMES.get(str(ext.get("provider") or ""), "")
+    title = "🌐 **ثانياً — البحث الخارجي:**"
+    if provider:
+        title = f"🌐 **ثانياً — البحث الخارجي ({provider}):**"
+    out = [title, esc((ext.get("text") or "")[:2600])]
     sources = ext.get("sources") or []
     if sources:
         out.append("\n🔗 **المصادر:**")

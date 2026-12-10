@@ -64,11 +64,11 @@ class Bot(CommandsMixin, MessagesMixin, CallbacksMixin):
                     )
                 return
 
-            if not self.gemini.configured:
+            if not self.gemini.configured and not self.settings.web_search_enabled:
                 await self.reply(
                     context.bot,
                     chat_id,
-                    archive_text + "\n\n🌐 **البحث الخارجي غير مفعّل** (اضبط `GEMINI_API_KEY`).",
+                    archive_text + "\n\n🌐 **البحث الخارجي غير مفعّل** (اضبط `WEB_SEARCH=1`).",
                 )
                 return
 
@@ -131,13 +131,18 @@ class Bot(CommandsMixin, MessagesMixin, CallbacksMixin):
         if analysis:
             parts.append(render_analysis(analysis))
         else:
-            cloudflare_text = await self.cloudflare.synthesize(
-                query, bundle, ext, force_run=True
-            )
+            # Gemini المجاني محدود بـ20 طلباً/موديل يومياً: Cloudflare بديل مجاني
+            cloudflare_text = await self.cloudflare.analyze(query, bundle, ext)
             if cloudflare_text:
-                parts.append("🧩 **قراءة إضافية (Cloudflare):**\n" + esc(cloudflare_text[:2500]))
-            elif error:
-                parts.append("⚠️ **ملاحظة التحليل:** " + esc(error))
+                parts.append(render_analysis(cloudflare_text))
+            else:
+                cloudflare_text = await self.cloudflare.synthesize(
+                    query, bundle, ext, force_run=True
+                )
+                if cloudflare_text:
+                    parts.append("🧩 **قراءة إضافية (Cloudflare):**\n" + esc(cloudflare_text[:2500]))
+                elif error:
+                    parts.append("⚠️ **ملاحظة التحليل:** " + esc(error))
         await self.reply(context.bot, chat_id, "\n\n".join(parts))
 
     async def _answer_from_archive(
@@ -155,6 +160,8 @@ class Bot(CommandsMixin, MessagesMixin, CallbacksMixin):
         parts = [archive_text]
         if wants_ai and self.gemini.configured:
             analysis, error = await self.gemini.analyze_archive_and_web(query, bundle, None)
+            if not analysis:
+                analysis = await self.cloudflare.analyze(query, bundle, None)
             if analysis:
                 parts.append(render_analysis(analysis))
             elif error:

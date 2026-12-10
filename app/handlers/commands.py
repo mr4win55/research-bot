@@ -46,8 +46,9 @@ class CommandsMixin(HandlerBase):
             f"{self.settings.cf_daily_neuron_limit} neuron اليوم\n"
             f"• Gemini: {quota['gem_day']}/{self.settings.gemini_daily_req_limit} اليوم | "
             f"{quota['gem_month']}/{self.settings.gemini_monthly_req_limit} في {quota['month']}\n"
-            f"• مزود البحث والتحليل: {'مفعّل' if self.gemini.configured else 'غير مضبوط'} | "
+            f"• Gemini: {'مفعّل' if self.gemini.configured else 'غير مضبوط'} | "
             f"Cloudflare: {'مفعّل' if self.cloudflare.configured else 'غير مضبوط'}\n"
+            f"• البحث المجاني في الويب: {'مفعّل' if self.settings.web_search_enabled else 'مغلق'}\n"
             f"• التنسيق الذكي: {'مفعّل' if self.settings.use_cf_format else 'مغلق'} | "
             f"نسخة أرشيف مستوردة: {'نعم' if has_backup else 'لا'}",
         )

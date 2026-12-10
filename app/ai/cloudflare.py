@@ -1,7 +1,9 @@
-"""عميل Cloudflare Workers AI لتنسيق وقراءة الردود.
+"""عميل Cloudflare Workers AI: التحليل والتنسيق والقراءة التنفيذية.
 
-استدعاء واحد كحد أقصى لكل طلب، مع بدائل موديلات وعدّاد حصة يومي،
-ويعمل فقط عند تفعيل ``USE_CF_FORMAT=1`` أو عند طلبه صراحةً.
+* الخطة المجانية تعطي 10,000 neuron يومياً — أي مئات الردود القصيرة.
+* موديلات التفكير (gpt-oss وglm) ترجع أحياناً ``content=null`` مع حقل
+  ``reasoning``؛ لذلك نقرأ الاثنين بدل أن يضيع الرد.
+* محاولة واحدة لكل موديل، بلا أي استدعاء مدفوع.
 """
 
 from __future__ import annotations
@@ -12,11 +14,31 @@ from typing import Any, Dict, Optional
 import httpx
 
 from app.ai import http as shared_http
-from app.ai.prompts import EXECUTIVE_ANALYST_SYSTEM_PROMPT, formatting_prompt
+from app.ai.prompts import EXECUTIVE_ANALYST_SYSTEM_PROMPT, analysis_prompt, formatting_prompt
 from app.config import Settings
 from app.storage.state import StateManager
 
 logger = logging.getLogger(__name__)
+
+
+def extract_text(result: Dict[str, Any]) -> str:
+    """يستخرج نص الرد من أي صيغة يعيدها Workers AI.
+
+    الترتيب: ``response`` ثم ``choices[0].message.content`` ثم ``reasoning``.
+    """
+    if not isinstance(result, dict):
+        return ""
+    text = (result.get("response") or "").strip()
+    if text:
+        return text
+    choices = result.get("choices")
+    if isinstance(choices, list) and choices:
+        message = choices[0].get("message") or {}
+        text = (message.get("content") or "").strip()
+        if text:
+            return text
+        return (message.get("reasoning") or "").strip()
+    return (result.get("reasoning") or "").strip()
 
 
 class CloudflareAIClient:
@@ -34,17 +56,10 @@ class CloudflareAIClient:
         """هل الحساب والتوكن والموديلات مضبوطة؟"""
         return bool(self.account_id and self.token and self.models)
 
-    async def synthesize(
-        self,
-        query: str,
-        archive_bundle: str,
-        ext: Optional[Dict[str, Any]],
-        force_run: bool = False,
-    ) -> Optional[str]:
-        """ينسّق الرد اعتماداً على الأرشيف والبحث الخارجي فقط."""
-        if not self.configured or not (self.settings.use_cf_format or force_run):
+    async def complete(self, prompt: str, max_tokens: int = 1200) -> Optional[str]:
+        """يستدعي موديلاً واحداً ناجحاً ويعيد نصه (أو ``None``)."""
+        if not self.configured:
             return None
-        prompt = formatting_prompt(query, archive_bundle, ext)
         est_neurons = max(120, len(prompt) // 4 + 250)
         if not await self.state.acan_use_cloudflare(est_neurons):
             return None
@@ -67,16 +82,13 @@ class CloudflareAIClient:
                             {"role": "system", "content": EXECUTIVE_ANALYST_SYSTEM_PROMPT},
                             {"role": "user", "content": prompt},
                         ],
-                        "max_tokens": 900,
+                        "max_tokens": max_tokens,
                     },
                 )
                 if response.status_code != 200:
+                    logger.info("CF model %s رد %s", model, response.status_code)
                     continue
-                result = (response.json() or {}).get("result") or {}
-                text = (result.get("response") or "").strip()
-                if not text and isinstance(result.get("choices"), list) and result["choices"]:
-                    message = result["choices"][0].get("message") or {}
-                    text = (message.get("content") or "").strip()
+                text = extract_text((response.json() or {}).get("result") or {})
                 if text:
                     await self.state.arecord_cloudflare_usage(est_neurons)
                     return text
@@ -84,5 +96,30 @@ class CloudflareAIClient:
                 logger.warning("CF model %s failed: %s", model, type(exc).__name__)
         return None
 
+    async def synthesize(
+        self,
+        query: str,
+        archive_bundle: str,
+        ext: Optional[Dict[str, Any]],
+        force_run: bool = False,
+    ) -> Optional[str]:
+        """ينسّق الرد اعتماداً على الأرشيف والبحث الخارجي فقط."""
+        if not self.configured or not (self.settings.use_cf_format or force_run):
+            return None
+        return await self.complete(formatting_prompt(query, archive_bundle, ext), max_tokens=900)
 
-__all__ = ["CloudflareAIClient"]
+    async def analyze(
+        self,
+        query: str,
+        archive_bundle: str,
+        ext: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
+        """تحليل ثلاثي (سكرتير + إحصائي + محلل) عندما لا يتوفر Gemini."""
+        if not self.configured:
+            return None
+        return await self.complete(
+            analysis_prompt(query, archive_bundle, ext), max_tokens=1400
+        )
+
+
+__all__ = ["CloudflareAIClient", "extract_text"]

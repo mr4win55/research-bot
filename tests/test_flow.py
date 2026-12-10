@@ -82,7 +82,15 @@ def test_plain_message_answers_from_archive(bot: Bot) -> None:
     assert "الأرشيف المحلي" in context.bot.messages[0]["text"]
 
 
+class _OfflineWeb:
+    """بحث وهمي بلا نتائج (بلا شبكة في الاختبارات)."""
+
+    async def search(self, query: str) -> Dict[str, Any]:
+        return {"ok": False, "provider": "", "results": [], "error": "لا نتائج"}
+
+
 def test_force_search_prefix_skips_archive_only_answer(bot: Bot) -> None:
+    bot.gemini.web = _OfflineWeb()  # type: ignore[assignment]
     update = FakeUpdate(FakeMessage("بحث: أسعار الذهب"))
     context = FakeContext()
 

@@ -13,6 +13,7 @@ from app.archive.reader import ArchiveReader
 from app.config import Settings
 from app.handlers.bot import Bot
 from app.storage.state import StateManager
+from tests.conftest import create_archive
 
 
 class FakeBot:
@@ -111,8 +112,32 @@ def test_legacy_callback_names_still_work(bot: Bot) -> None:
     assert "تم الاكتفاء بالأرشيف" in context.bot.messages[-1]["text"]
 
 
-def test_pipeline_without_gemini_offers_no_web(bot: Bot, settings: Settings) -> None:
-    """عند غياب المفتاح يُخبر المستخدم بدل فتح أزرار لا تعمل."""
+def test_pipeline_without_gemini_offers_free_web_search(bot: Bot, settings: Settings) -> None:
+    """البحث المجاني لا يحتاج مفتاح Gemini، فالأزرار تظهر دائماً."""
+
+    async def run() -> List[Dict[str, Any]]:
+        update = FakeUpdate("")
+        update.effective_chat.id = 42  # type: ignore[attr-defined]
+        context = FakeContext()
+        await bot.run_pipeline(update, context, "سؤال لا وجود له في الأرشيف", force_web=False)  # type: ignore[arg-type]
+        return context.bot.messages
+
+    messages = asyncio.run(run())
+    assert "هل تريد البحث في الويب" in messages[-1]["text"]
+
+
+def test_pipeline_says_off_when_web_search_disabled(settings: Settings) -> None:
+    """عند إغلاق WEB_SEARCH وحده يُخبر المستخدم بذلك."""
+    create_archive(settings.archive_db_path, ["سجل واحد عن المياه"])
+    local = settings.replace(web_search_enabled=False)
+    state = StateManager(local)
+    bot = Bot(
+        local,
+        state,
+        ArchiveReader(local),
+        GeminiClient(local, state),
+        CloudflareAIClient(local, state),
+    )
 
     async def run() -> List[Dict[str, Any]]:
         update = FakeUpdate("")

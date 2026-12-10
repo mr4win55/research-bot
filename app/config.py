@@ -87,20 +87,25 @@ class Settings:
 
     use_cf_format: bool = True
     archive_web_auto: bool = True
+    web_search_enabled: bool = True
+    web_result_limit: int = 6
     cf_daily_neuron_limit: int = 10000
-    gemini_daily_req_limit: int = 250
-    gemini_monthly_req_limit: int = 5000
+    # حد Gemini المجاني الحقيقي: 20 طلباً يومياً لكل موديل
+    gemini_daily_req_limit: int = 20
+    gemini_monthly_req_limit: int = 500
     ext_cache_ttl: int = 6 * 3600
     analysis_cache_ttl: int = 2 * 3600
     pending_ttl: int = 900
 
     gemini_model: str = "gemini-4-hydrogen"
-    gemini_fallback_models: Tuple[str, ...] = ("gemini-3.8-flash", "gemini-4-hydrogen")
+    gemini_fallback_models: Tuple[str, ...] = ("gemini-3.8-flash", "gemini-3.5-flash-lite")
     cloudflare_account_id: str = ""
-    cloudflare_ai_model: str = "@cf/zai-org/glm-4.7-flash"
+    # llama أولاً: يرد نصاً مباشراً، أما موديلات التفكير فترد أحياناً بحقل reasoning
+    cloudflare_ai_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     cloudflare_fallback_models: Tuple[str, ...] = (
-        "@cf/openai/gpt-oss-120b",
-        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "@cf/meta/llama-4-scout-17b-16e-instruct",
+        "@cf/openai/gpt-oss-20b",
+        "@cf/zai-org/glm-4.7-flash",
     )
 
     port: int = 10000
@@ -159,21 +164,25 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         scan_limit=max(1, _number(env, "ARCHIVE_SCAN_LIMIT", 5000)),
         use_cf_format=_flag(env, "USE_CF_FORMAT", True),
         archive_web_auto=_flag(env, "ARCHIVE_WEB_AUTO", True),
+        web_search_enabled=_flag(env, "WEB_SEARCH", True),
+        web_result_limit=max(1, _number(env, "WEB_RESULT_LIMIT", 6)),
         cf_daily_neuron_limit=_number(env, "CF_DAILY_NEURON_LIMIT", 10000),
-        gemini_daily_req_limit=_number(env, "GEMINI_DAILY_REQ_LIMIT", 250),
-        gemini_monthly_req_limit=_number(env, "GEMINI_MONTHLY_REQ_LIMIT", 5000),
+        gemini_daily_req_limit=_number(env, "GEMINI_DAILY_REQ_LIMIT", 20),
+        gemini_monthly_req_limit=_number(env, "GEMINI_MONTHLY_REQ_LIMIT", 500),
         ext_cache_ttl=_number(env, "EXT_CACHE_TTL", 6 * 3600),
         analysis_cache_ttl=_number(env, "ANALYSIS_CACHE_TTL", 2 * 3600),
         gemini_model=_text(env, "GEMINI_MODEL", "gemini-4-hydrogen"),
         gemini_fallback_models=_items(
-            env, "GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-4-hydrogen"
+            env, "GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-3.5-flash-lite"
         ),
         cloudflare_account_id=_text(env, "CLOUDFLARE_ACCOUNT_ID"),
-        cloudflare_ai_model=_text(env, "CLOUDFLARE_AI_MODEL", "@cf/zai-org/glm-4.7-flash"),
+        cloudflare_ai_model=_text(
+            env, "CLOUDFLARE_AI_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+        ),
         cloudflare_fallback_models=_items(
             env,
             "CLOUDFLARE_FALLBACK_MODELS",
-            "@cf/openai/gpt-oss-120b,@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "@cf/meta/llama-4-scout-17b-16e-instruct,@cf/openai/gpt-oss-20b,@cf/zai-org/glm-4.7-flash",
         ),
         port=_number(env, "PORT", 10000),
         webhook_url=_text(env, "WEBHOOK_URL"),

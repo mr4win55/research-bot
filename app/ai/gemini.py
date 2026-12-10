@@ -20,6 +20,7 @@ from app.ai.prompts import (
     analysis_prompt,
     external_search_prompt,
 )
+from app.ai.websearch import WebSearch, build_digest
 from app.config import Settings
 from app.storage.state import StateManager
 from app.text import norm
@@ -27,8 +28,12 @@ from app.text import norm
 logger = logging.getLogger(__name__)
 
 _NO_KEY = "مفتاح Gemini غير مضبوط."
-_QUOTA = "تم بلوغ الحد اليومي أو الشهري المسموح لطلبات Gemini."
+_QUOTA = "انتهت حصة Gemini المجانية (‎20 طلباً لكل موديل يومياً)."
 _GENERIC_FAILURE = "تعذر الحصول على استجابة من Gemini."
+_GROUNDING = (
+    "Google Search غير متاح في الخطة المجانية لموديلات Gemini 3 و4، "
+    "ولا توجد نتائج من موفري البحث المجانيين."
+)
 
 
 def stable_digest(text: str) -> str:
@@ -44,6 +49,7 @@ class GeminiClient:
         self.state = state
         self.api_key = settings.gemini_api_key
         self.models = list(settings.gemini_models)
+        self.web = WebSearch(settings)
 
     @property
     def configured(self) -> bool:
@@ -83,6 +89,10 @@ class GeminiClient:
                 payload["tools"] = [{"google_search": {}}]
             try:
                 response = await client.post(url, params={"key": self.api_key}, json=payload)
+                if response.status_code == 429:
+                    last_error = _QUOTA
+                    logger.info("حصة Gemini منتهية على الموديل %s", model)
+                    continue
                 if response.status_code != 200:
                     last_error = f"خطأ من Gemini ({response.status_code})."
                     continue
@@ -116,18 +126,43 @@ class GeminiClient:
         return None, [], last_error
 
     async def search_external(self, query: str) -> Dict[str, Any]:
-        """بحث خارجي موثّق مع كاش 6 ساعات (افتراضياً)."""
+        """بحث خارجي مجاني موثّق مع كاش 6 ساعات (افتراضياً).
+
+        1. بحث RSS بلا مفاتيح (Google News ثم Bing ثم ويكيبيديا).
+        2. إن لم توجد نتائج، نحاول Google Search داخل Gemini.
+        """
         cache_key = f"ext:{norm(query)}"
         cached = await self.state.aget_ext_cache(cache_key)
         if cached:
             return cached
+
+        web = await self.web.search(query)
+        if web.get("results"):
+            results = web.get("results") or []
+            text = build_digest(results, self.settings.web_result_limit)
+            sources = [
+                {"title": item.get("title", "مصدر"), "url": item.get("url", "")}
+                for item in results
+                if item.get("url")
+            ]
+            await self.state.asave_ext_cache(cache_key, text, sources)
+            return {
+                "ok": True,
+                "error": "",
+                "text": text,
+                "sources": sources,
+                "provider": web.get("provider", ""),
+            }
+
+        if not self.configured:
+            return {"ok": False, "error": _NO_KEY, "text": "", "sources": []}
         text, sources, error = await self._call(
             external_search_prompt(query), use_search=True, temperature=0.2
         )
         if not text:
-            return {"ok": False, "error": error, "text": "", "sources": []}
+            return {"ok": False, "error": error or _GROUNDING, "text": "", "sources": []}
         await self.state.asave_ext_cache(cache_key, text, sources)
-        return {"ok": True, "error": "", "text": text, "sources": sources}
+        return {"ok": True, "error": "", "text": text, "sources": sources, "provider": "gemini"}
 
     async def analyze_archive_and_web(
         self,
