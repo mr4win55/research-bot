@@ -28,8 +28,8 @@ async def collect(settings: Any, archive: Any, cloudflare: Any) -> int:
     channels: List[Any] = []
     channels.extend(list(getattr(settings, "source_channel_ids", ()) or ()))
     channels.extend(list(getattr(settings, "channel_usernames", ()) or ()))
-    if not channels:
-        return 0
+    # إذا لم تُحدد قنوات، اقرأ جميع القنوات (dialogs) في الحساب
+    collect_all = not channels
 
     from app.concurrency import run_db
 
@@ -40,6 +40,14 @@ async def collect(settings: Any, archive: Any, cloudflare: Any) -> int:
         if not await client.is_user_authorized():
             logger.warning("جلسة Telethon غير مخوّلة.")
             return 0
+        if collect_all:
+            try:
+                dialogs = await client.get_dialogs(limit=100)
+                channels = [d.entity for d in dialogs if (getattr(d.entity, "broadcast", False) or getattr(d.entity, "megagroup", False))][:30]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("تعذر جلب قائمة القنوات: %s", type(exc).__name__)
+                channels = []
+
         for channel in channels:
             try:
                 entity = await client.get_entity(channel)
