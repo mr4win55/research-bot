@@ -114,6 +114,9 @@ def build_application(settings: Optional[Settings] = None) -> Application:
     bot = services.bot
 
     async def _post_shutdown(_application: Application) -> None:
+        task = _application.bot_data.get("pull_task")
+        if task is not None and not task.done():
+            task.cancel()
         await shared_http.close_client()
         services.close()
 
@@ -122,6 +125,24 @@ def build_application(settings: Optional[Settings] = None) -> Application:
         note = await restore_from_channel(application.bot, settings, services.archive)
         services.archive.last_restore = note
         logger.info("استعادة الأرشيف: %s", note)
+        # سحب تلقائي من قنوات عامة (t.me/s) في الخلفية
+        if getattr(settings, "channel_usernames", ()):
+            async def _loop() -> None:
+                from app.matches.scrape import pull_channels
+                from app.concurrency import run_db
+                while True:
+                    try:
+                        saved = await pull_channels(settings, services.archive, services.cloudflare)
+                        if saved:
+                            await run_db(services.bot.tickets.refresh)
+                            logger.info("سحب تلقائي: %d منشور", saved)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("فشل سحب تلقائي: %s", type(exc).__name__)
+                    interval = max(60, int(getattr(settings, "pull_interval_minutes", 0) or 0) * 60)
+                    if interval <= 60 and not getattr(settings, "pull_interval_minutes", 0):
+                        break
+                    await asyncio.sleep(interval)
+            application.bot_data["pull_task"] = asyncio.ensure_future(_loop())
 
     app = (
         Application.builder()
