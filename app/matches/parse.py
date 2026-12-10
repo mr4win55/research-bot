@@ -166,6 +166,11 @@ def _parse_market(line: str) -> Tuple[str, str, str]:
             pick = f"AH{side.group(1)}"
         if sign:
             pick += f" {sign.group(1).replace(',', '.')}"
+    elif "نتيجة صحيحة" in text or "correct score" in lowered or "score exact" in lowered:
+        market = "CS"
+        cs = re.search(r"(\d)\s*[-:]\s*(\d)", text)
+        if cs:
+            pick = f"CS {cs.group(1)}-{cs.group(2)}"
     elif "double" in lowered:
         market = "DC"
         dc = re.search(r"\b(1X|X2|12)\b", text, re.I)
@@ -356,7 +361,7 @@ def _ticket_from_segment(
 
     home_en, home_known = canonical_team(home)
     away_en, away_known = canonical_team(away)
-    if league in ("مثال", "example"):
+    if league.strip().startswith(("مثال", "example")):
         league = ""
     note = ""
     # أكثر من سطر دوري في نفس المقطع = تذكرة تراكمية أو قصّ خاطئ
