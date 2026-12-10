@@ -64,9 +64,8 @@ class MessagesMixin(HandlerBase):
         source_ids = getattr(self.settings, "source_channel_ids", frozenset())
         if not source_ids and self.settings.archive_channel_id is not None:
             source_ids = frozenset({self.settings.archive_channel_id})
-        if not source_ids:
-            return
-        if post.chat.id not in source_ids:
+        # إذا لم تُضبط any قناة، اقبل أي منشور (سلوك أصلي للاختبارات)
+        if source_ids and post.chat.id not in source_ids:
             return
         source = post.chat.title or str(post.chat.id)
         body = (post.text or post.caption or "").strip()
