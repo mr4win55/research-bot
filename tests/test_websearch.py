@@ -83,6 +83,15 @@ def test_extract_text_reads_reasoning_when_content_is_null() -> None:
     assert extract_text({}) == ""
 
 
+def test_extract_text_reads_list_response() -> None:
+    """بعض الموديلات ترجع ``response`` قائمة كائنات، لا نصاً."""
+    assert extract_text({"response": [{"text": "جزء أول"}, {"text": "جزء ثاني"}]}) == (
+        "جزء أول\nجزء ثاني"
+    )
+    assert extract_text({"response": ["نص"], "choices": []}) == "نص"
+    assert extract_text({"choices": [{"message": {"content": [{"text": "نص"}]}}]}) == "نص"
+
+
 def _fake_search(results: list) -> WebSearch:
     """بحث وهمي يعيد نتائج ثابتة ويعدّ الاستدعاءات."""
 

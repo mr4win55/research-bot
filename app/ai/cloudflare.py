@@ -21,24 +21,45 @@ from app.storage.state import StateManager
 logger = logging.getLogger(__name__)
 
 
+def _as_text(value: Any) -> str:
+    """يحوّل قيمة الرد إلى نص، حتى لو رجع الموديل قائمة أو كائناً."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        parts = [_as_text(item) for item in value]
+        return "\n".join(part for part in parts if part).strip()
+    if isinstance(value, dict):
+        for key in ("text", "content", "response", "reasoning"):
+            text = _as_text(value.get(key))
+            if text:
+                return text
+        return ""
+    return str(value).strip()
+
+
 def extract_text(result: Dict[str, Any]) -> str:
     """يستخرج نص الرد من أي صيغة يعيدها Workers AI.
 
     الترتيب: ``response`` ثم ``choices[0].message.content`` ثم ``reasoning``.
+    القيم قد ترجع نصاً أو قائمة أو كائناً، وكلها تُحوّل إلى نص.
     """
     if not isinstance(result, dict):
-        return ""
-    text = (result.get("response") or "").strip()
+        return _as_text(result)
+    text = _as_text(result.get("response"))
     if text:
         return text
     choices = result.get("choices")
     if isinstance(choices, list) and choices:
         message = choices[0].get("message") or {}
-        text = (message.get("content") or "").strip()
+        if not isinstance(message, dict):
+            return _as_text(message)
+        text = _as_text(message.get("content"))
         if text:
             return text
-        return (message.get("reasoning") or "").strip()
-    return (result.get("reasoning") or "").strip()
+        return _as_text(message.get("reasoning"))
+    return _as_text(result.get("reasoning"))
 
 
 class CloudflareAIClient:
