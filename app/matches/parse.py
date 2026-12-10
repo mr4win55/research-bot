@@ -216,6 +216,10 @@ def _teams_from_text(text: str) -> Tuple[str, str]:
     if match:
         home = _clean(match.group(1)).strip(" .-")
         away = _clean(match.group(2)).strip(" .-")
+        # OCR يدمج عمودين أحياناً: "A VS B A VS B"
+        away = re.split(r"\s+(?:VS|vs|Vs|ضد)\b", away)[0].strip(" .-")
+        if home and away.startswith(home):
+            away = away[len(home) :].strip(" .-")
         if home and away and not _is_ad(home):
             return home, away
     best: Tuple[int, int, str, str] = (-1, -1, "", "")

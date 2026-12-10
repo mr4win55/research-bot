@@ -257,6 +257,28 @@ def test_merge_duplicates_removes_old_rows(settings: Settings) -> None:
         store.close()
 
 
+def test_collapse_one_row_per_match(settings: Settings) -> None:
+    """نفس المباراة بأسواق وأوقات مختلفة تصير صفاً واحداً."""
+    store = MatchStore(settings)
+    try:
+        store.sync(
+            [
+                Ticket(date="2026-12-06", home="A", away="B", pick="1", odds="1.50", time="15:00", channel="قناة أ"),
+                Ticket(date="2026-12-06", home="B", away="A", pick="BTTS", odds="1.80", time="16:00", channel="قناة ب"),
+                Ticket(date="2026-12-06", home="A", away="B", pick="O2.5", odds="1.90", time="15:00", channel="قناة ج"),
+            ]
+        )
+        assert len(store.rows(include_shown=True)) == 3
+        removed = store.collapse_matches()
+        rows = store.rows(include_shown=True)
+        assert removed == 2
+        assert len(rows) == 1
+        assert "1 1.50" in rows[0]["pick"]
+        assert "BTTS 1.80" in rows[0]["pick"]
+    finally:
+        store.close()
+
+
 def test_reversed_teams_are_one_ticket(settings: Settings) -> None:
     """نفس المباراة بترتيب معكوس تُدمج في صف واحد."""
     store = MatchStore(settings)

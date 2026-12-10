@@ -33,10 +33,12 @@ class Ticket:
 
     def dedupe_key(self) -> str:
         """مفتاح منع التكرار: نفس المباراة ونفس التوقع، من أي قناة."""
+        from app.matches.teams import name_key
+
         parts = [
             self.date,
-            self.home.lower(),
-            self.away.lower(),
+            name_key(self.home),
+            name_key(self.away),
             (self.pick or self.market).lower(),
         ]
         return "|".join(p.strip() for p in parts)

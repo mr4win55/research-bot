@@ -164,53 +164,135 @@ class MatchStore:
         with self._lock:
             assert self._conn is not None
             rows = [dict(row) for row in self._conn.execute("SELECT * FROM tickets")]
-            groups: Dict[tuple, List[Dict[str, Any]]] = {}
+            clusters: List[List[Dict[str, Any]]] = []
             for row in rows:
-                home = str(row.get("home") or "").strip().lower()
-                away = str(row.get("away") or "").strip().lower()
-                if not (home or away):
-                    continue
-                # ترتيب الفريقين يُلغى: Bayern - Real Madrid = Real Madrid - Bayern
-                key = (str(row.get("date") or "").strip(), tuple(sorted((home, away))))
-                groups.setdefault(key, []).append(row)
+                for cluster in clusters:
+                    if self._same_match(cluster[0], row):
+                        cluster.append(row)
+                        break
+                else:
+                    clusters.append([row])
 
             removed = 0
-            for same_match in groups.values():
-                for group in self._split_by_pick(same_match):
+            for cluster in clusters:
+                for group in self._split_pick(cluster):
                     removed += self._merge_group(group)
             if removed:
                 self._conn.commit()
             return removed
 
-    def _split_by_pick(
+    def collapse_matches(self) -> int:
+        """يجمع كل تذاكر المباراة في صف واحد: توقعات وأودد مجموعة.
+
+        المباراة نفسها تُنشر في عدة قنوات وبعدة أسواق وبأوقات مختلفة،
+        فنعرضها مرة واحدة باسم واحد. يعيد عدد الصفوف المحذوفة.
+        """
+        with self._lock:
+            assert self._conn is not None
+            rows = [dict(row) for row in self._conn.execute("SELECT * FROM tickets")]
+            clusters: List[List[Dict[str, Any]]] = []
+            for row in rows:
+                for cluster in clusters:
+                    if self._same_match(cluster[0], row):
+                        cluster.append(row)
+                        break
+                else:
+                    clusters.append([row])
+
+            removed = 0
+            for cluster in clusters:
+                cluster.sort(key=self._completeness, reverse=True)
+                keeper = cluster[0]
+                picks: List[str] = []
+                times: List[str] = []
+                channels: List[str] = []
+                shown_at = 0
+                fixed = 0
+                values = {name: keeper.get(name) for name in _COLUMNS[1:]}
+                for row in cluster:
+                    pick_text = str(row.get("pick") or "").strip()
+                    odds_text = str(row.get("odds") or "").strip()
+                    pair = " ".join(part for part in (pick_text or "—", odds_text) if part).strip()
+                    if pair and pair not in picks:
+                        picks.append(pair)
+                    time_text = str(row.get("time") or "").strip()
+                    if time_text and time_text not in times:
+                        times.append(time_text)
+                    channels.append(str(row.get("channel") or ""))
+                    shown_at = max(shown_at, int(row.get("shown_at") or 0))
+                    fixed = max(fixed, int(row.get("fixed") or 0))
+                    for name in _COLUMNS[1:]:
+                        if name in ("channel", "pick", "odds", "time"):
+                            continue
+                        if not str(values.get(name) or "").strip() and str(row.get(name) or "").strip():
+                            values[name] = row.get(name)
+                    if row.get("confidence") == "high":
+                        values["confidence"] = "high"
+
+                values["pick"] = " / ".join(picks)[:120]
+                values["odds"] = str(keeper.get("odds") or "")[:20]
+                if len(cluster) == 1 and values["pick"] == str(keeper.get("pick") or ""):
+                    continue
+                values["time"] = times[0] if times else ""
+                channel = ""
+                for name in channels:
+                    channel = append_channel(channel, name)
+                values["channel"] = channel[:200]
+                assignments = ",".join(f"{name}=?" for name in values)
+                self._conn.execute(
+                    f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
+                    list(values.values()) + [shown_at, fixed, keeper["id"]],
+                )
+                for extra in cluster[1:]:
+                    self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
+                    removed += 1
+            if removed:
+                self._conn.commit()
+            return removed
+
+    @staticmethod
+    def _same_match(first: Dict[str, Any], second: Dict[str, Any]) -> bool:
+        """نفس المباراة؟ نفس التاريخ ونفس الفريقين بأي صيغة وبأي ترتيب."""
+        from app.matches.teams import same_team
+
+        date_a = str(first.get("date") or "").strip()
+        date_b = str(second.get("date") or "").strip()
+        if not date_a or date_a != date_b:
+            return False
+        home_a = str(first.get("home") or "")
+        away_a = str(first.get("away") or "")
+        home_b = str(second.get("home") or "")
+        away_b = str(second.get("away") or "")
+        if not (home_a and away_a and home_b and away_b):
+            return False
+        straight = same_team(home_a, home_b) and same_team(away_a, away_b)
+        reversed_ = same_team(home_a, away_b) and same_team(away_a, home_b)
+        return straight or reversed_
+
+    def _split_pick(
         self, rows: List[Dict[str, Any]]
     ) -> List[List[Dict[str, Any]]]:
-        """يقسّم صفوف نفس المباراة بحسب التوقع، ويضم التوقع الفارغ لتوأمه."""
-        by_pick: Dict[str, List[Dict[str, Any]]] = {}
-        empty: List[Dict[str, Any]] = []
-        for row in rows:
+        """يجمع صفوف نفس المباراة: نفس التوقع أو نفس الأودد."""
+        groups: List[List[Dict[str, Any]]] = []
+        for row in sorted(rows, key=self._completeness, reverse=True):
             pick = str(row.get("pick") or row.get("market") or "").strip().lower()
-            if pick:
-                by_pick.setdefault(pick, []).append(row)
-            else:
-                empty.append(row)
-        for row in empty:
             odds = str(row.get("odds") or "").strip()
-            twin = next(
-                (
-                    group
-                    for group in by_pick.values()
-                    if len(group) == 1
-                    and odds
-                    and str(group[0].get("odds") or "").strip() == odds
-                ),
-                None,
-            )
-            if twin is not None:
-                twin.append(row)
+            target = None
+            for group in groups:
+                head = group[0]
+                head_pick = str(head.get("pick") or head.get("market") or "").strip().lower()
+                head_odds = str(head.get("odds") or "").strip()
+                if head_pick == pick:
+                    target = group
+                    break
+                if odds and head_odds and odds == head_odds:
+                    target = group
+                    break
+            if target is not None:
+                target.append(row)
             else:
-                by_pick.setdefault("", []).append(row)
-        return list(by_pick.values())
+                groups.append([row])
+        return groups
 
     def _merge_group(self, group: List[Dict[str, Any]]) -> int:
         """يدمج مجموعة صفوف في صف واحد، ويعيد عدد المحذوف."""

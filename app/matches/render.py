@@ -28,13 +28,12 @@ def _line(row: Dict[str, Any]) -> str:
     """سطر جدول واحد."""
     date = _short_date(str(row.get("date") or ""))
     time = str(row.get("time") or "")[:5] or "--:--"
-    league = _cut(str(row.get("league") or row.get("country") or "?"), 16)
+    league = _cut(str(row.get("league") or row.get("country") or "?"), 14)
     home = str(row.get("home") or "?")
     away = str(row.get("away") or "?")
-    match = _cut(f"{home} - {away}" if away else home, 32)
-    pick = _cut(str(row.get("pick") or "?"), 9)
-    odds = str(row.get("odds") or "-")
-    line = f"{date} {time} {league:<16} {match:<32} {pick:<9} {odds:>5}"
+    match = _cut(f"{home} - {away}" if away else home, 22)
+    pick = _cut(str(row.get("pick") or "?"), 33)
+    line = f"{date} {time} {league:<14} {match:<22} {pick}"
     line = line[:MAX_LINE].rstrip()
     if row.get("confidence") == "low" or row.get("note"):
         line += " ⚠"
@@ -49,9 +48,7 @@ def render_table(
     """يبني رسائل الجدول، كل رسالة داخل كتلة ثابتة العرض."""
     if not rows:
         return [title + "\n\nلا توجد تذاكر لعرضها."]
-    header = (
-        f"{'DATE':<5} {'TIME':<5} {'LEAGUE':<16} {'MATCH':<32} {'PICK':<9} {'ODD':>5}"
-    )
+    header = f"{'DATE':<5} {'TIME':<5} {'LEAGUE':<14} {'MATCH':<22} {'PICKS'}"
     messages: List[str] = []
     for start in range(0, len(rows), MAX_ROWS_PER_MESSAGE):
         chunk = rows[start : start + MAX_ROWS_PER_MESSAGE]

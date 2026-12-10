@@ -43,11 +43,11 @@ _CONNECTORS = {"de", "del", "do", "da", "dos", "das", "el", "la", "the", "of"}
 # الاسم الإنجليزي الرسمي ← كل الأسماء التي تعني نفس الفريق
 _TEAMS = {
     "Real Madrid": ("ريال مدريد", "real madrid", "ريال مدريدى"),
-    "Barcelona": ("برشلونة", "برشلونه", "barcelona", "fc barcelona"),
+    "Barcelona": ("برشلونة", "برشلونه", "بارسلونا", "barcelona", "barcelone", "fc barcelona"),
     "Atletico Madrid": ("اتلتيكو مدريد", "اتليتيكو مدريد", "atletico madrid", "atlético madrid"),
     "Athletic Bilbao": ("اتلتيك بيلباو", "اتلتيك بلباو", "athletic bilbao", "athletic club"),
     "Real Sociedad": ("ريال سوسيداد", "real sociedad"),
-    "Real Betis": ("ريال بيتيس", "betis", "real betis"),
+    "Real Betis": ("ريال بيتيس", "betis", "real betis", "real betis balompie", "real betis balompié"),
     "Sevilla": ("اشبيلية", "إشبيلية", "sevilla"),
     "Valencia": ("فالنسيا", "valencia"),
     "Villarreal": ("فياريال", "villarreal"),
@@ -87,7 +87,7 @@ _TEAMS = {
     "Udinese": ("اودينيزي", "udinese", "udinese calcio"),
     "Milan": ("ميلان", "ac milan", "milan"),
     "Inter Milan": ("انتر ميلان", "inter", "inter milan", "internazionale"),
-    "Napoli": ("نابولي", "napoli"),
+    "Napoli": ("نابولي", "napoli", "naples", "ssc naples", "ssc napoli"),
     "Roma": ("روما", "roma", "as roma"),
     "Lazio": ("لاتسيو", "lazio"),
     "Atalanta": ("اتالانتا", "atalanta"),
@@ -101,7 +101,8 @@ _TEAMS = {
     "Verona": ("هيلاس فيرونا", "verona", "hellas verona"),
     "Bayern Munich": ("بايرن ميونخ", "بايرن", "bayern", "bayern munich"),
     "Borussia Dortmund": ("بوروسيا دورتموند", "دورتموند", "dortmund", "borussia dortmund"),
-    "RB Leipzig": ("لايبزيغ", "لايبزيج", "leipzig", "rb leipzig"),
+    "Borussia Monchengladbach": ("بوروسيا مونشنغلادباخ", "مونشنغلادباخ", "gladbach", "borussia monchengladbach", "borussia mönchengladbach"),
+    "RB Leipzig": ("لايبزيغ", "لايبزيج", "leipzig", "rb leipzig", "rasenballsport leipzig"),
     "Bayer Leverkusen": ("باير ليفركوزن", "ليفركوزن", "leverkusen", "bayer leverkusen"),
     "Eintracht Frankfurt": ("اينتراخت فرانكفورت", "frankfurt", "eintracht frankfurt"),
     "Union Berlin": ("يونيون برلين", "union berlin"),
@@ -125,7 +126,7 @@ _TEAMS = {
     "AZ Alkmaar": ("از الكمار", "az alkmaar", "az"),
     "Benfica": ("بنفيكا", "benfica"),
     "Porto": ("بورتو", "porto", "fc porto"),
-    "Sporting CP": ("سبورتينغ لشبونة", "sporting", "sporting cp", "sporting lisbon"),
+    "Sporting CP": ("سبورتينغ لشبونة", "سبورتينغ كلوب دي برتغال", "sporting", "sporting cp", "sporting lisbon", "sporting clube de portugal"),
     "Braga": ("براغا", "braga"),
     "Galatasaray": ("غلطة سراي", "galatasaray"),
     "Fenerbahce": ("فنربخشة", "fenerbahce", "fenerbahçe"),
@@ -135,13 +136,21 @@ _TEAMS = {
     "Wydad Athletic Club": ("الوداد", "الوداد الرياضي", "wydad", "wydad athletic club"),
     "Raja Casablanca": ("الرجاء", "الرجاء البيضاوي", "raja", "raja casablanca"),
     "Renaissance Zemamra": ("نهضة الزمامرة", "renaissance zemamra", "zemamra"),
+    "Como": ("كومو", "como", "calcio como"),
+    "AEK Athens": ("أيك أثينا", "ايك اثينا", "aek athens", "aek athènes", "aek athenes", "aek"),
+    "Bodo/Glimt": ("بودو غليمت", "بودو-غليمت", "bodo glimt", "bodø/glimt", "bodo-glimt"),
+    "Shakhtar Donetsk": ("شاختار دونيتسك", "شاختار", "shakhtar", "shakhtar donetsk"),
+    "Slovan Bratislava": ("سلوفان", "سلوفان براتيسلافا", "slovan", "slovan bratislava"),
+    "Deportivo Cali": ("ديبورتيفو كالي", "deportivo cali"),
+    "Atletico Bucaramanga": ("اتليتيكو بوكارامنغا", "أتلتيكو بوكارامنغا", "atletico bucaramanga"),
+    "Sabah Baku": ("صباح باكو", "sabah baku", "sabah"),
     "Gremio": ("غريميو", "gremio", "grêmio", "gremio porto alegrense"),
     "Vitoria Guimaraes": ("فيتوريا غيماريش", "vitoria guimaraes", "vitória guimarães"),
     "Estoril": ("إستوريل", "estoril", "estoril praia"),
     "Elversberg": ("إلفرسبيرغ", "elversberg", "sv elversberg"),
     "Atletico Nacional": ("اتليتيكو ناسيونال", "أتليتيكو ناسيونال", "atletico nacional"),
     "Santa Fe": ("سانتا في", "santa fe", "independiente santa fe"),
-    "America de Cali": ("امريكا كالي", "america de cali"),
+    "America de Cali": ("امريكا كالي", "أمريكا دي كالي", "america de cali"),
     "Millonarios": ("ميلوناريوس", "millonarios"),
     "VfB Stuttgart": ("شتوتغارت", "vfb stuttgart", "stuttgart"),
     "FAR Rabat": ("الجيش الملكي", "far rabat", "as far"),
@@ -155,13 +164,27 @@ _TEAMS = {
     "Chabab Mohammedia": ("شباب المحمدية", "chabab mohammedia"),
     "Al Hilal": ("الهلال", "al hilal"),
     "Al Nassr": ("النصر", "al nassr"),
-    "Al Ittihad": ("الاتحاد", "al ittihad"),
+    "Al Ittihad": ("الاتحاد", "al ittihad", "al-ittihad"),
     "Al Ahli Jeddah": ("الاهلي السعودي", "al ahli jeddah"),
+    "Abha": ("أبها", "ابها", "abha"),
+    "Al Kholood": ("الخلود", "al kholood", "kholood"),
+    "Al Wasl": ("الوصل", "al wasl"),
+    "Al Ittihad Kalba": ("الاتحاد كلباء", "al ittihad kalba"),
+    "Ittihad FC": ("اتحاد كلباء", "ittihad fc"),
+    "Al-Qadisiyah": ("القادسية", "al qadisiyah", "qadisiyah"),
+    "Al Shabab": ("الشباب", "al shabab"),
+    "Kasimpasa": ("قاسم باشا", "kasimpasa", "kasımpaşa"),
+    "Goztepe": ("جوزتيبي", "goztepe", "göztepe"),
+    "Rosario Central": ("روزاريو سنترال", "rosario central"),
+    "Pakhtakor": ("باختاكور", "pakhtakor", "pakhtakor tashkent"),
     "Inter Miami": ("انتر ميامي", "inter miami"),
     "Boca Juniors": ("بوكا جونيورز", "boca juniors"),
     "River Plate": ("ريفر بليت", "river plate"),
     "Flamengo": ("فلامنغو", "flamengo"),
-    "Palmeiras": ("بالميراس", "palmeiras"),
+    "Palmeiras": ("بالميراس", "palmeiras", "sociedade esportiva palmeiras", "se palmeiras"),
+    "Toluca": ("تولوكا", "toluca", "deportivo toluca"),
+    "Independiente Medellin": ("إنديبيندينت ميديلين", "انديبيندينت ميديلين", "independiente medellin", "medellin"),
+    "Slavia Prague": ("سلافيا براغ", "slavia prague", "slavia"),
 }
 
 _LEAGUES = {
@@ -256,6 +279,28 @@ def canonical_team(name: str) -> Tuple[str, bool]:
     return _SPACES.sub(" ", (name or "").strip()), False
 
 
+def name_key(name: str) -> str:
+    """مفتاح مقارنة اسم الفريق بعد التوحيد وتفكيك الحركات."""
+    canonical, _known = canonical_team(name)
+    return _key(canonical or name)
+
+
+def same_team(first: str, second: str) -> bool:
+    """هل الاسمان لنفس الفريق ولو اختلفت الصيغة؟"""
+    a, b = name_key(first), name_key(second)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    a_words, b_words = a.split(), b.split()
+    # اسم داخل اسم: Real Betis ⊂ Real Betis Balompie
+    if set(a_words) <= set(b_words) or set(b_words) <= set(a_words):
+        return True
+    from difflib import SequenceMatcher
+
+    return SequenceMatcher(None, a, b).ratio() >= 0.87
+
+
 def canonical_country(name: str) -> str:
     """يوحّد اسم البلد (Espagne/Spain/إسبانيا) إلى الإنجليزية."""
     key = _key(name)
@@ -308,6 +353,8 @@ def known_team(name: str) -> Optional[str]:
 __all__ = [
     "canonical_team",
     "canonical_country",
+    "name_key",
+    "same_team",
     "canonical_league",
     "league_label",
     "known_team",
