@@ -257,8 +257,8 @@ def test_merge_duplicates_removes_old_rows(settings: Settings) -> None:
         store.close()
 
 
-def test_collapse_one_row_per_match(settings: Settings) -> None:
-    """نفس المباراة بأسواق وأوقات مختلفة تصير صفاً واحداً."""
+def test_different_picks_stay_separate(settings: Settings) -> None:
+    """ markets مختلفة (1 وBTTS وO2.5) لا تُدمج، كل رهان صف."""
     store = MatchStore(settings)
     try:
         store.sync(
@@ -269,12 +269,52 @@ def test_collapse_one_row_per_match(settings: Settings) -> None:
             ]
         )
         assert len(store.rows(include_shown=True)) == 3
-        removed = store.collapse_matches()
+        removed = store.merge_duplicates()
+        removed += store.collapse_matches()
+        assert removed == 0
+        assert len(store.rows(include_shown=True)) == 3
+    finally:
+        store.close()
+
+
+def test_same_pick_from_channels_merges(settings: Settings) -> None:
+    """نفس التوقع من قنوات مختلفة يُدمج (قنوات مجمعة)."""
+    store = MatchStore(settings)
+    try:
+        store.sync(
+            [
+                Ticket(date="2026-12-06", home="A", away="B", pick="1", odds="1.50", channel="قناة أ"),
+                Ticket(date="2026-12-06", home="B", away="A", pick="1", odds="1.50", channel="قناة ب"),
+            ]
+        )
+        assert len(store.rows(include_shown=True)) == 2
+        removed = store.merge_duplicates()
         rows = store.rows(include_shown=True)
-        assert removed == 2
+        assert removed == 1
         assert len(rows) == 1
-        assert "1 1.50" in rows[0]["pick"]
-        assert "BTTS 1.80" in rows[0]["pick"]
+        assert "قناة أ" in rows[0]["channel"] and "قناة ب" in rows[0]["channel"]
+    finally:
+        store.close()
+
+
+def test_milan_and_inter_milan_are_distinct(settings: Settings) -> None:
+    """Milan وInter Milan فريقان مختلفان، لا يُدمجان."""
+    from app.matches.teams import same_team
+
+    assert not same_team("Milan", "Inter Milan")
+    # "Inter" وحده هو Inter Milan (اسم معروف)، لا نعتبره خطأ
+    store = MatchStore(settings)
+    try:
+        store.sync(
+            [
+                Ticket(date="2026-12-06", home="Milan", away="Parma", pick="1", odds="1.60", channel="قناة أ"),
+                Ticket(date="2026-12-06", home="Inter Milan", away="Parma", pick="X", odds="1.60", channel="قناة ب"),
+            ]
+        )
+        assert len(store.rows(include_shown=True)) == 2
+        removed = store.merge_duplicates() + store.collapse_matches()
+        assert removed == 0
+        assert len(store.rows(include_shown=True)) == 2
     finally:
         store.close()
 

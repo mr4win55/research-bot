@@ -292,9 +292,17 @@ def same_team(first: str, second: str) -> bool:
         return False
     if a == b:
         return True
+    # فريقان معروفان مختلفان لا يُدمجان (Milan ≠ Inter Milan)
+    from app.matches.teams import canonical_team
+
+    ca, ka = canonical_team(first)
+    cb, kb = canonical_team(second)
+    if ka and kb and ca != cb:
+        return False
     a_words, b_words = a.split(), b.split()
-    # اسم داخل اسم: Real Betis ⊂ Real Betis Balompie
-    if set(a_words) <= set(b_words) or set(b_words) <= set(a_words):
+    # اسم داخل اسم فقط عندما يكون الاسم الأقصر من كلمتين أو أكثر،
+    # حتى لا يُدمج Milan داخل Inter Milan
+    if len(a_words) >= 2 and (set(a_words) <= set(b_words) or set(b_words) <= set(a_words)):
         return True
     from difflib import SequenceMatcher
 

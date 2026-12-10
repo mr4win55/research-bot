@@ -201,51 +201,57 @@ class MatchStore:
 
             removed = 0
             for cluster in clusters:
-                cluster.sort(key=self._completeness, reverse=True)
-                keeper = cluster[0]
-                picks: List[str] = []
-                times: List[str] = []
-                channels: List[str] = []
-                shown_at = 0
-                fixed = 0
-                values = {name: keeper.get(name) for name in _COLUMNS[1:]}
+                by_pick: Dict[str, List[Dict[str, Any]]] = {}
                 for row in cluster:
-                    pick_text = str(row.get("pick") or "").strip()
-                    odds_text = str(row.get("odds") or "").strip()
-                    pair = " ".join(part for part in (pick_text or "—", odds_text) if part).strip()
-                    if pair and pair not in picks:
-                        picks.append(pair)
-                    time_text = str(row.get("time") or "").strip()
-                    if time_text and time_text not in times:
-                        times.append(time_text)
-                    channels.append(str(row.get("channel") or ""))
-                    shown_at = max(shown_at, int(row.get("shown_at") or 0))
-                    fixed = max(fixed, int(row.get("fixed") or 0))
-                    for name in _COLUMNS[1:]:
-                        if name in ("channel", "pick", "odds", "time"):
-                            continue
-                        if not str(values.get(name) or "").strip() and str(row.get(name) or "").strip():
-                            values[name] = row.get(name)
-                    if row.get("confidence") == "high":
-                        values["confidence"] = "high"
+                    by_pick.setdefault(
+                        str(row.get("pick") or row.get("market") or "").strip().lower(), []
+                    ).append(row)
+                for group in by_pick.values():
+                    if len(group) < 2:
+                        continue
+                    group.sort(key=self._completeness, reverse=True)
+                    keeper = group[0]
+                    picks: List[str] = []
+                    times: List[str] = []
+                    channels: List[str] = []
+                    shown_at = 0
+                    fixed = 0
+                    values = {name: keeper.get(name) for name in _COLUMNS[1:]}
+                    for row in group:
+                        pick_text = str(row.get("pick") or "").strip()
+                        odds_text = str(row.get("odds") or "").strip()
+                        pair = " ".join(part for part in (pick_text or "—", odds_text) if part).strip()
+                        if pair and pair not in picks:
+                            picks.append(pair)
+                        time_text = str(row.get("time") or "").strip()
+                        if time_text and time_text not in times:
+                            times.append(time_text)
+                        channels.append(str(row.get("channel") or ""))
+                        shown_at = max(shown_at, int(row.get("shown_at") or 0))
+                        fixed = max(fixed, int(row.get("fixed") or 0))
+                        for name in _COLUMNS[1:]:
+                            if name in ("channel", "pick", "odds", "time"):
+                                continue
+                            if not str(values.get(name) or "").strip() and str(row.get(name) or "").strip():
+                                values[name] = row.get(name)
+                        if row.get("confidence") == "high":
+                            values["confidence"] = "high"
 
-                values["pick"] = " / ".join(picks)[:120]
-                values["odds"] = str(keeper.get("odds") or "")[:20]
-                if len(cluster) == 1 and values["pick"] == str(keeper.get("pick") or ""):
-                    continue
-                values["time"] = times[0] if times else ""
-                channel = ""
-                for name in channels:
-                    channel = append_channel(channel, name)
-                values["channel"] = channel[:200]
-                assignments = ",".join(f"{name}=?" for name in values)
-                self._conn.execute(
-                    f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
-                    list(values.values()) + [shown_at, fixed, keeper["id"]],
-                )
-                for extra in cluster[1:]:
-                    self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
-                    removed += 1
+                    values["pick"] = " / ".join(picks)[:120]
+                    values["odds"] = str(keeper.get("odds") or "")[:20]
+                    values["time"] = times[0] if times else ""
+                    channel = ""
+                    for name in channels:
+                        channel = append_channel(channel, name)
+                    values["channel"] = channel[:200]
+                    assignments = ",".join(f"{name}=?" for name in values)
+                    self._conn.execute(
+                        f"UPDATE tickets SET {assignments}, shown_at=?, fixed=? WHERE id=?",
+                        list(values.values()) + [shown_at, fixed, keeper["id"]],
+                    )
+                    for extra in group[1:]:
+                        self._conn.execute("DELETE FROM tickets WHERE id=?", (extra["id"],))
+                        removed += 1
             if removed:
                 self._conn.commit()
             return removed
@@ -276,16 +282,10 @@ class MatchStore:
         groups: List[List[Dict[str, Any]]] = []
         for row in sorted(rows, key=self._completeness, reverse=True):
             pick = str(row.get("pick") or row.get("market") or "").strip().lower()
-            odds = str(row.get("odds") or "").strip()
             target = None
             for group in groups:
-                head = group[0]
-                head_pick = str(head.get("pick") or head.get("market") or "").strip().lower()
-                head_odds = str(head.get("odds") or "").strip()
+                head_pick = str(group[0].get("pick") or group[0].get("market") or "").strip().lower()
                 if head_pick == pick:
-                    target = group
-                    break
-                if odds and head_odds and odds == head_odds:
                     target = group
                     break
             if target is not None:
