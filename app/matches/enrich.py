@@ -20,8 +20,48 @@ from app.matches.teams import canonical_league, canonical_team
 logger = logging.getLogger(__name__)
 
 BATCH = 6
-_SEARCH_ROWS = 4
+_MAX_SEARCHES = 8
 _JSON_ARRAY = re.compile(r"\[.*\]", re.S)
+
+
+_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def _date_variants(value: str) -> List[str]:
+    """صيغ التاريخ التي قد تظهر في نص البحث."""
+    parts = (value or "").split("-")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return []
+    year, month, day = parts
+    day_i, month_i = int(day), int(month)
+    month_name = next(
+        (name for name, number in _MONTHS.items() if number == month_i), ""
+    )
+    out = [
+        f"{year}-{month}-{day}",
+        f"{day}/{month}/{year}",
+        f"{day}-{month}-{year}",
+        f"{day}.{month}.{year}",
+        f"{str(day_i)}/{month_i}/{year}",
+        f"{str(day_i)} {month_i} {year}",
+    ]
+    if month_name:
+        out.append(f"{day} {month_name}")
+        out.append(f"{str(day_i)} {month_name}")
+        out.append(f"{month_name} {day}")
+        out.append(f"{month_name} {str(day_i)}")
+    return out
+
+
+def _date_in_evidence(value: str, evidence: str) -> bool:
+    """هل التاريخ موجود فعلاً في دليل البحث بأي صيغة معقولة؟"""
+    if not value or not evidence:
+        return False
+    low = evidence.lower()
+    return any(variant and variant in low for variant in _date_variants(value))
 
 _SYSTEM_RULES = """أنت مدقق بيانات مباريات. تعيد JSON فقط بلا أي شرح.
 قواعد صارمة:
@@ -88,29 +128,45 @@ class Enricher:
         self.gemini = gemini
 
     async def _evidence(self, rows: Sequence[Dict[str, Any]]) -> Dict[int, str]:
-        """بحث ويب مجاني لكل سجل يحتاج تاريخاً أو اسماً غير مؤكد."""
+        """بحث ويب مجاني لكل سجل في الدفعة، لا أول أربعة فقط."""
         out: Dict[int, str] = {}
         if not self.gemini:
             return out
-        for row in rows[:_SEARCH_ROWS]:
+        searches = 0
+        for row in rows:
+            if searches >= _MAX_SEARCHES:
+                break
             home = row.get("home") or ""
             away = row.get("away") or ""
             if not (home or away):
                 continue
-            query = " ".join(part for part in (home, "vs", away, row.get("date", "")) if part)
-            try:
-                result = await self.gemini.search_external(query.strip())
-            except Exception as exc:  # noqa: BLE001 - البحث لا يُسقط الإكمال
-                logger.warning("تعذر بحث الإكمال: %s", type(exc).__name__)
-                continue
-            if result.get("ok") and result.get("text"):
-                out[int(row["id"])] = str(result["text"])
+            queries = [
+                " ".join(part for part in (home, "vs", away, row.get("date", "")) if part),
+                " ".join(part for part in (home, away, "match", "result") if part),
+            ]
+            texts: List[str] = []
+            for query in queries:
+                query = query.strip()
+                if not query or searches >= _MAX_SEARCHES:
+                    continue
+                searches += 1
+                try:
+                    result = await self.gemini.search_external(query)
+                except Exception as exc:  # noqa: BLE001 - البحث لا يُسقط الإكمال
+                    logger.warning("تعذر بحث الإكمال: %s", type(exc).__name__)
+                    continue
+                if result.get("ok") and result.get("text"):
+                    texts.append(str(result["text"]))
+                if texts:
+                    break
+            if texts:
+                out[int(row["id"])] = "\n".join(texts)
         return out
 
     async def fill(self, limit: int = 18) -> Dict[str, int]:
         """يكمل حتى ``limit`` سجلاً ويعيد عدد ما تم إصلاحه."""
         pending = self.store.needs_work(limit=limit)
-        result = {"checked": len(pending), "fixed": 0, "skipped": 0}
+        result = {"checked": len(pending), "fixed": 0, "partial": 0, "skipped": 0}
         if not pending:
             return result
         if not self.cloudflare.configured:
@@ -135,8 +191,12 @@ class Enricher:
                 if not fields:
                     result["skipped"] += 1
                     continue
-                self.store.apply_fix(int(row["id"]), fields)
-                result["fixed"] += 1
+                complete = all(
+                    str(row.get(name) or "").strip() or fields.get(name)
+                    for name in ("date", "home", "away", "pick")
+                )
+                self.store.apply_fix(int(row["id"]), fields, complete=bool(complete))
+                result["fixed" if complete else "partial"] += 1
         return result
 
     @staticmethod
@@ -155,7 +215,7 @@ class Enricher:
                 if name == "date":
                     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
                         continue
-                    if value not in evidence:
+                    if not _date_in_evidence(value, evidence):
                         continue
                 if name == "time" and not re.fullmatch(r"\d{1,2}:\d{2}", value):
                     continue
@@ -176,15 +236,6 @@ class Enricher:
             canonical, _known = canonical_team(value)
             if canonical:
                 out[name] = canonical
-        if not out:
-            return {}
-        # لا نعلّم الصف كمُصحَّح إلا إذا اكتملت الحقول المطلوبة
-        merged_ok = all(
-            (str(row.get(name) or "").strip() or out.get(name))
-            for name in ("date", "home", "away", "pick")
-        )
-        if not merged_ok:
-            return {}
         out.pop("note", None)
         return out
 

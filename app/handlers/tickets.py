@@ -112,9 +112,10 @@ class TicketsMixin(HandlerBase):
             chat_id,
             f"🔧 **إكمال التذاكر**\n"
             f"• فُحص: {result['checked']}\n"
-            f"• أُكمل: {result['fixed']}\n"
+            f"• اكتمل: {result['fixed']}\n"
+            f"• أُكمل جزئياً: {result.get('partial', 0)}\n"
             f"• بلا دليل (بقي كما هو): {result['skipped']}\n\n"
-            "شغّل `/table all` لرؤية النتيجة.",
+            "شغّل `/اكمل` مرة أخرى للناقص، و`/table all` لرؤية النتيجة.",
         )
 
     async def cmd_export(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

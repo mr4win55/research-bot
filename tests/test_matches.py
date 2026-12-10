@@ -134,11 +134,24 @@ def test_store_apply_fix(settings: Settings) -> None:
         row = store.rows(include_shown=True)[0]
         assert row["time"] == ""
         store.apply_fix(int(row["id"]), {"time": "16:00", "odds": "1.75"})
+        partial = store.rows(include_shown=True)[0]
+        assert partial["time"] == "16:00"
+        # إكمال جزئي يبقى قابلاً للمحاولة مرة أخرى
+        assert partial["fixed"] == 0
+        store.apply_fix(int(row["id"]), {"odds": "1.80"}, complete=True)
         fixed = store.rows(include_shown=True)[0]
-        assert fixed["time"] == "16:00"
         assert fixed["fixed"] == 1
     finally:
         store.close()
+
+
+def test_accepts_date_in_other_formats() -> None:
+    """التاريخ يُقبل إذا ظهر في دليل البحث بأي صيغة."""
+    from app.matches.enrich import _date_in_evidence
+
+    assert _date_in_evidence("2026-12-10", "Fixture 10 December 2026 at 20:00")
+    assert _date_in_evidence("2026-12-10", "match on 10/12/2026")
+    assert not _date_in_evidence("2026-12-10", "no date here")
 
 
 def test_table_command_uses_archive(settings: Settings, tmp_path: Any) -> None:

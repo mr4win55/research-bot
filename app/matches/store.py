@@ -152,10 +152,11 @@ class MatchStore:
             ]
 
     def needs_work(self, limit: int = 8) -> List[Dict[str, Any]]:
-        """التذاكر التي فيها حقل ناقص أو اسم فريق غير مؤكد."""
+        """التذاكر التي فيها حقل ناقص، من الأقل اكتمالاً أولاً."""
         sql = (
             "SELECT * FROM tickets WHERE fixed=0 AND (home='' OR away='' OR date='' "
-            "OR pick='' OR note<>'' OR league='') ORDER BY shown_at, id LIMIT ?"
+            "OR pick='' OR note<>'' OR league='') "
+            "ORDER BY (date='')+(home='')+(away='')+(pick=''), shown_at, id LIMIT ?"
         )
         with self._lock:
             assert self._conn is not None
@@ -187,13 +188,20 @@ class MatchStore:
             self._conn.executemany("UPDATE tickets SET shown_at=? WHERE id=?", values)
             self._conn.commit()
 
-    def apply_fix(self, ticket_id: int, fields: Dict[str, str]) -> None:
-        """يطبّق حقولاً مكتملة من البحث، ويعلّم الصف كمُصحَّح."""
+    def apply_fix(
+        self, ticket_id: int, fields: Dict[str, str], complete: bool = False
+    ) -> None:
+        """يطبّق ما أكملته البحث.
+
+        ``complete=True`` فقط عندما تكتمل الحقول المطلوبة كلها؛ وإلا يبقى
+        الصف قابلاً للمحاولة مرة أخرى في ``/fill`` التالي.
+        """
         allowed = {"date", "time", "country", "league", "home", "away", "pick", "market", "odds", "note"}
         update = {k: str(v)[:200] for k, v in fields.items() if k in allowed and str(v).strip()}
         if not update:
             return
-        update["fixed"] = "1"
+        if complete:
+            update["fixed"] = "1"
         assignments = ",".join(f"{name}=?" for name in update)
         with self._lock:
             assert self._conn is not None
