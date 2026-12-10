@@ -135,7 +135,13 @@ def build_application(settings: Optional[Settings] = None) -> Application:
                 from app.concurrency import run_db
                 while True:
                     try:
-                        saved = await pull_channels(settings, services.archive, services.cloudflare)
+                        saved = 0
+                        if getattr(settings, "channel_usernames", ()):
+                            from app.matches.scrape import pull_channels
+                            saved += await pull_channels(settings, services.archive, services.cloudflare)
+                        if getattr(settings, "telegram_string_session", ""):
+                            from app.collector.telethon_collector import collect as telethon_collect
+                            saved += await telethon_collect(settings, services.archive, services.cloudflare)
                         if saved:
                             await run_db(services.bot.tickets.refresh)
                             logger.info("سحب تلقائي: %d منشور", saved)

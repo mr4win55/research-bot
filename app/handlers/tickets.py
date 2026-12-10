@@ -245,21 +245,32 @@ class TicketsMixin(HandlerBase):
             return
         chat_id = update.effective_chat.id
         await self.typing(context.bot, chat_id)
-        usernames = getattr(self.settings, "channel_usernames", ()) or ()
-        if not usernames:
+        telethon_ready = bool(
+            getattr(self.settings, "telegram_api_id", 0)
+            and getattr(self.settings, "telegram_api_hash", "")
+            and getattr(self.settings, "telegram_string_session", "")
+        )
+        if not (usernames or telethon_ready or getattr(self.settings, "source_channel_ids", ())):
             await self.reply(
                 context.bot, chat_id,
-                "⚠️ لم تُضبط CHANNEL_USERNAMES. أضف أسماء القنوات (بدون @) في متغيرات البيئة.",
+                "⚠️ لم تُضبط CHANNEL_USERNAMES أو Telethon (TELEGRAM_API_ID/HASH/STRING_SESSION).",
             )
             return
         await self.reply(context.bot, chat_id, "⏳ جاري سحب منشورات القنوات…")
-        from app.matches.scrape import pull_channels
+        saved = 0
         try:
-            saved = await pull_channels(self.settings, self.archive, self.cloudflare)
+            from app.matches.scrape import pull_channels
+            saved += await pull_channels(self.settings, self.archive, self.cloudflare)
         except Exception as exc:  # noqa: BLE001
             logger.exception("فشل سحب القنوات")
-            await self.reply(context.bot, chat_id, f"⚠️ توقف السحب: {type(exc).__name__}: {exc}"[:300])
-            return
+            await self.reply(context.bot, chat_id, f"⚠️ توقف السحب (t.me/s): {type(exc).__name__}: {exc}"[:200])
+        # Telethon (قنوات خاصة/مباشرة)
+        try:
+            from app.collector.telethon_collector import collect as telethon_collect
+            saved += await telethon_collect(self.settings, self.archive, self.cloudflare)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("فشل Telethon")
+            await self.reply(context.bot, chat_id, f"⚠️ توقف Telethon: {type(exc).__name__}: {exc}"[:200])
         refresh = await self._sync()
         await self.reply(
             context.bot, chat_id,

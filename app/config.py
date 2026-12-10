@@ -82,6 +82,10 @@ class Settings:
     source_channel_ids: FrozenSet[int] = frozenset()
     # أسماء قنوات عامة (username) لسحب منشوراتها عبر t.me/s (بدون اشراف)
     channel_usernames: Tuple[str, ...] = ()
+    # Telethon (userbot) لقراءة القنوات مباشرة (بما فيها الخاصة)
+    telegram_api_id: int = 0
+    telegram_api_hash: str = ""
+    telegram_string_session: str = ""
     # فاصل (دقائق) للسحب التلقائي (0 = معطل، يدوي فقط)
     pull_interval_minutes: int = 0
     # فاصل (ساعات) للنسخ الاحتياطي (0 = معطل)
@@ -170,6 +174,9 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         archive_channel_id=_optional_id(env, "ARCHIVE_CHANNEL_ID"),
         source_channel_ids=_chat_ids(env, "SOURCE_CHANNEL_IDS"),
         channel_usernames=_items(env, "CHANNEL_USERNAMES", ""),
+        telegram_api_id=int(_number(env, "TELEGRAM_API_ID", 0)),
+        telegram_api_hash=(env.get("TELEGRAM_API_HASH") or "").strip(),
+        telegram_string_session=(env.get("TELEGRAM_STRING_SESSION") or "").strip(),
         pull_interval_minutes=max(0, _number(env, "PULL_INTERVAL_MINUTES", 0)),
         backup_interval_hours=max(0, _number(env, "BACKUP_INTERVAL_HOURS", 6)),
         archive_db_path=_text(env, "ARCHIVE_DB_PATH", "secretary.db"),

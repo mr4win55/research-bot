@@ -1,3 +1,4 @@
 # تبعيات التشغيل — مثبّتة (pinned) لتكرار النشر
 python-telegram-bot==22.8
+telethon==1.36.0
 httpx==0.28.1
