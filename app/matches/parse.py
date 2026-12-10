@@ -19,6 +19,7 @@ from app.matches.teams import (
     canonical_country,
     canonical_league,
     canonical_team,
+    infer_country_league,
     team_aliases,
 )
 
@@ -383,6 +384,12 @@ def _ticket_from_segment(
 
     home_en, home_known = canonical_team(home)
     away_en, away_known = canonical_team(away)
+    if (not country or not league) and home_en and away_en:
+        inf_country, inf_league = infer_country_league(home_en, away_en)
+        if not country and inf_country:
+            country = inf_country
+        if not league and inf_league:
+            league = inf_league
     if league.strip().startswith(("مثال", "example")):
         league = ""
     note = ""

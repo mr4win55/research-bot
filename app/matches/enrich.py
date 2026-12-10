@@ -175,7 +175,37 @@ class Enricher:
         result = {"checked": len(pending), "fixed": 0, "partial": 0, "skipped": 0}
         if not pending:
             return result
+        # إكمال سريع من خريطة الفرق (بلا بحث ولا AI)
+        from app.matches.teams import infer_country_league
+        remaining: List[Dict[str, Any]] = []
+        for row in pending:
+            country, league = infer_country_league(
+                str(row.get("home") or ""), str(row.get("away") or "")
+            )
+            fields: Dict[str, str] = {}
+            if country and not str(row.get("country") or "").strip():
+                fields["country"] = country
+            if league and not str(row.get("league") or "").strip():
+                fields["league"] = league
+            if fields:
+                complete = all(
+                    str(row.get(name) or "").strip() or fields.get(name)
+                    for name in ("date", "home", "away", "pick")
+                ) and not any(
+                    not (str(row.get(n) or "").strip() or fields.get(n))
+                    for n in ("country", "league")
+                    if n in fields
+                )
+                # country/league alone لا تجعل صف "broken"، لذا partial مقبول
+                self.store.apply_fix(int(row["id"]), fields, complete=bool(complete))
+                result["fixed" if complete else "partial"] += 1
+            else:
+                remaining.append(row)
+        pending = remaining
+        if not pending:
+            return result
         if not self.cloudflare.configured:
+            result["skipped"] += len(pending)
             return result
 
         for start in range(0, len(pending), BATCH):
