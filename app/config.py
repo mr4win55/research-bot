@@ -87,6 +87,13 @@ class Settings:
     cloudflare_ai_token: str = field(default="", repr=False)
 
     allowed_chat_ids: FrozenSet[int] = frozenset()
+    # من يحق له تسجيل النتائج (/result). فارغ = نفس صلاحية ALLOWED_CHAT_ID
+    admin_user_ids: FrozenSet[int] = frozenset()
+    # أين تُرسل تنبيهات الأخطاء؟ فارغ = أول محادثة في ALLOWED_CHAT_ID
+    alert_chat_id: Optional[int] = None
+    # حد زمني بين تنبيهين (ثانية)، ونافذة منع تكرار نفس الخطأ
+    alert_min_seconds: int = 300
+    alert_dedupe_seconds: int = 3600
     archive_channel_id: Optional[int] = None
     # قنوات التوقعات (منشورات + صور) التي يقرأ منها البوت مباشرة
     source_channel_ids: FrozenSet[int] = frozenset()
@@ -199,6 +206,10 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         gemini_api_key=_text(env, "GEMINI_API_KEY"),
         cloudflare_ai_token=_text(env, "CLOUDFLARE_AI_TOKEN"),
         allowed_chat_ids=_chat_ids(env, "ALLOWED_CHAT_ID"),
+        admin_user_ids=_chat_ids(env, "ADMIN_USER_ID"),
+        alert_chat_id=_optional_id(env, "ALERT_CHAT_ID"),
+        alert_min_seconds=max(0, _number(env, "ALERT_MIN_SECONDS", 300)),
+        alert_dedupe_seconds=max(0, _number(env, "ALERT_DEDUPE_SECONDS", 3600)),
         archive_channel_id=_optional_id(env, "ARCHIVE_CHANNEL_ID"),
         source_channel_ids=_chat_ids(env, "SOURCE_CHANNEL_IDS"),
         channel_usernames=_items(env, "CHANNEL_USERNAMES", ""),

@@ -50,6 +50,14 @@ class HandlerBase:
         chat = update.effective_chat if update else None
         return bool(chat and chat.id in allowed)
 
+    def is_admin(self, update: Update) -> bool:
+        """هل المستخدم مشرف؟ ``ADMIN_USER_ID`` فارغ = نفس صلاحية المحادثة."""
+        admins = self.settings.admin_user_ids
+        if not admins:
+            return self.is_allowed(update)
+        user = getattr(update, "effective_user", None) if update else None
+        return bool(user is not None and getattr(user, "id", None) in admins)
+
     async def reply(
         self,
         bot: Any,

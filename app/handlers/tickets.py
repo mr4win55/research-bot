@@ -16,8 +16,10 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from app.concurrency import run_db
+from app.formatting import esc
 from app.handlers.base import HandlerBase
-from app.matches.render import render_missing, render_table, summarize
+from app.matches.render import SEP, render_missing, render_table, summarize
+from app.matches.results import parse_result_args
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,8 @@ LAST4_WORDS = ("last4", "last", "اخر4", "آخر4", "recent4")
 PULL_WORDS = ("pull", "سحب", "جلب")
 BACKUP_WORDS = ("backup", "نسخ", "نسخة")
 RESET_WORDS = ("اعادة", "إعادة", "reset")
+RESULT_WORDS = ("result", "نتيجة", "نتائج")
+STATS_WORDS = ("stats", "احصائيات", "إحصائيات")
 
 _DATE_ARG = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _SHORT_ARG = re.compile(r"^(\d{1,2})[-/](\d{1,2})$")
@@ -293,6 +297,96 @@ class TicketsMixin(HandlerBase):
             note = f"⚠️ توقف: {type(exc).__name__}: {exc}"[:200]
         await self.reply(context.bot, chat_id, note)
 
+    async def cmd_result(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """/result — يسجّل نتيجة مباراة ويسوّي التوقعات (للمشرف)."""
+        if not self.is_allowed(update):
+            return
+        chat_id = update.effective_chat.id
+        if not self.is_admin(update):
+            await self.reply(
+                context.bot, chat_id, "⛔ تسجيل النتائج للمشرف فقط (اضبط `ADMIN_USER_ID`)."
+            )
+            return
+        parsed = parse_result_args(list(context.args or []))
+        if not parsed:
+            await self.reply(
+                context.bot,
+                chat_id,
+                "اكتب النتيجة هكذا:\n"
+                "`/result 2026-12-06 Real Madrid vs Barcelona 2-1`\n"
+                "أو: `/result Real Madrid 2-1 Barcelona`",
+            )
+            return
+        date = parsed["date"] or await run_db(
+            self.match_store.find_match_date, parsed["home"], parsed["away"]
+        )
+        if not date:
+            await self.reply(
+                context.bot,
+                chat_id,
+                "لم أجد تاريخاً لهذه المباراة. أضف التاريخ أولاً: "
+                "`/result 2026-12-06 ...`",
+            )
+            return
+        saved = await run_db(
+            self.match_store.save_result,
+            date,
+            parsed["home"],
+            parsed["away"],
+            parsed["home_goals"],
+            parsed["away_goals"],
+            "يدوي",
+        )
+        counts = await run_db(self.match_store.settle_all)
+        await self.reply(
+            context.bot,
+            chat_id,
+            f"✅ **نتيجة مسجلة**\n"
+            f"• المباراة: {esc(saved['home'])} × {esc(saved['away'])}\n"
+            f"• التاريخ: {saved['date']}\n"
+            f"• النتيجة: {saved['home_goals']}-{saved['away_goals']}\n"
+            f"• المصدر: {esc(saved['source'])}\n"
+            f"• التسوية: {counts['settled']} محسومة "
+            f"({counts['wins']} صحيحة، {counts['losses']} خاطئة) — "
+            f"{counts['unknown']} بلا نتيجة.",
+        )
+
+    async def cmd_stats(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """/stats — نسبة نجاح التوقعات لكل قناة."""
+        if not self.is_allowed(update):
+            return
+        chat_id = update.effective_chat.id
+        await self.typing(context.bot, chat_id)
+        await self._sync()
+        counts = await run_db(self.match_store.settle_all)
+        rows = await run_db(self.match_store.channel_stats)
+        if not rows:
+            await self.reply(context.bot, chat_id, "📊 لا توجد توقعات بعد.")
+            return
+        lines = ["📊 **نجاح التوقعات لكل قناة**", SEP]
+        total = settled = wins = 0
+        for row in rows:
+            rate = (
+                f"{row['wins'] / row['settled'] * 100:.1f}%" if row["settled"] else "—"
+            )
+            lines.append(
+                f"• {esc(row['channel'])}: {row['total']} توقع | "
+                f"{row['settled']} محسومة | {row['wins']} صحيحة | {rate}"
+            )
+            total += row["total"]
+            settled += row["settled"]
+            wins += row["wins"]
+        overall = f"{wins / settled * 100:.1f}%" if settled else "—"
+        lines.extend(
+            [
+                SEP,
+                f"📈 الإجمالي: {total} توقع | {settled} محسومة | {wins} صحيحة | {overall}",
+                f"⏳ توقعات بلا نتيجة: {counts['unknown']} (تبقى «غير معروف» ولا تُحسب)."
+                "\nسجّل النتيجة بـ`/result`.",
+            ]
+        )
+        await self.reply(context.bot, chat_id, "\n".join(lines))
+
     async def try_ticket_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE, raw: str
     ) -> bool:
@@ -332,6 +426,13 @@ class TicketsMixin(HandlerBase):
         if name in BACKUP_WORDS:
             context.args = args
             await self.cmd_backup(update, context)
+            return True
+        if name in RESULT_WORDS:
+            context.args = args
+            await self.cmd_result(update, context)
+            return True
+        if name in STATS_WORDS:
+            await self.cmd_stats(update, context)
             return True
         return False
 

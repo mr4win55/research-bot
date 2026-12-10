@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from app.config import Settings
 from app.matches import aliases as alias_table
+from app.matches import results as results_mod
 from app.matches.model import Ticket, dedupe_key_for, match_key_for
 from app.matches.parse import append_channel
 
@@ -70,6 +71,24 @@ CREATE TABLE IF NOT EXISTS aliases (
     updated_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (kind, alias_key)
 );
+CREATE TABLE IF NOT EXISTS results (
+    match_key TEXT PRIMARY KEY,
+    date TEXT NOT NULL DEFAULT '',
+    home TEXT NOT NULL DEFAULT '',
+    away TEXT NOT NULL DEFAULT '',
+    home_goals INTEGER NOT NULL DEFAULT 0,
+    away_goals INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS settlements (
+    source_id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unknown',
+    rule TEXT NOT NULL DEFAULT '',
+    settled_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS settlements_ticket ON settlements(ticket_id);
 """
 
 _COLUMNS = (
@@ -295,6 +314,158 @@ class MatchStore:
             self._conn.commit()
         alias_table.reload()
         return key
+
+    # --------------------------------------------------------------- results
+    def save_result(
+        self,
+        date: str,
+        home: str,
+        away: str,
+        home_goals: int,
+        away_goals: int,
+        source: str = "manual",
+    ) -> Dict[str, Any]:
+        """يحفظ نتيجة نهائية (أو يحدّثها) ويعيد الصف."""
+        from app.matches.teams import canonical_team
+
+        home_en = canonical_team(home)[0] or (home or "").strip()
+        away_en = canonical_team(away)[0] or (away or "").strip()
+        key = match_key_for(home_en, away_en, date)
+        with self._lock:
+            assert self._conn is not None
+            self._conn.execute(
+                "INSERT INTO results (match_key, date, home, away, home_goals, "
+                "away_goals, source, updated_at) VALUES (?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(match_key) DO UPDATE SET home_goals=excluded.home_goals, "
+                "away_goals=excluded.away_goals, source=excluded.source, "
+                "updated_at=excluded.updated_at",
+                (
+                    key,
+                    date,
+                    home_en,
+                    away_en,
+                    int(home_goals),
+                    int(away_goals),
+                    source,
+                    int(time.time()),
+                ),
+            )
+            self._conn.commit()
+        return {
+            "match_key": key,
+            "date": date,
+            "home": home_en,
+            "away": away_en,
+            "home_goals": int(home_goals),
+            "away_goals": int(away_goals),
+            "source": source,
+        }
+
+    def results(self) -> List[Dict[str, Any]]:
+        """كل النتائج المحفوظة، الأحدث تحديثاً أولاً."""
+        with self._lock:
+            assert self._conn is not None
+            return [
+                dict(row)
+                for row in self._conn.execute(
+                    "SELECT match_key, date, home, away, home_goals, away_goals, "
+                    "source, updated_at FROM results ORDER BY updated_at DESC"
+                ).fetchall()
+            ]
+
+    def find_match_date(self, home: str, away: str) -> str:
+        """أحدث تاريخ لتذكرة بهذين الفريقين (لأمر /result بلا تاريخ)."""
+        from app.matches.teams import same_team
+
+        with self._lock:
+            assert self._conn is not None
+            rows = self._conn.execute(
+                "SELECT date, home, away FROM tickets WHERE date<>'' ORDER BY date DESC"
+            ).fetchall()
+        for row in rows:
+            straight = same_team(home, row["home"]) and same_team(away, row["away"])
+            flipped = same_team(home, row["away"]) and same_team(away, row["home"])
+            if straight or flipped:
+                return str(row["date"])
+        return ""
+
+    def settle_all(self) -> Dict[str, int]:
+        """يسوّي كل توقع مقابل النتائج المحفوظة.
+
+        الحالة تبقى ``unknown`` عند غياب النتيجة أو عند توقع غير مفهوم.
+        """
+        with self._lock:
+            assert self._conn is not None
+            rows = self._conn.execute(
+                "SELECT r.match_key, r.home_goals, r.away_goals FROM results r"
+            ).fetchall()
+            results = {
+                str(row["match_key"]): (int(row["home_goals"]), int(row["away_goals"]))
+                for row in rows
+            }
+            predictions = self._conn.execute(
+                "SELECT ts.id AS source_id, ts.ticket_id, ts.pick AS pick, "
+                "t.home, t.away, t.date, t.match_key, t.market "
+                "FROM ticket_sources ts JOIN tickets t ON t.id = ts.ticket_id"
+            ).fetchall()
+            counts = {"settled": 0, "wins": 0, "losses": 0, "unknown": 0}
+            now = int(time.time())
+            for row in predictions:
+                goals = results.get(str(row["match_key"]))
+                if goals is None:
+                    alt = match_key_for(row["away"], row["home"], row["date"])
+                    alt_goals = results.get(alt)
+                    if alt_goals is not None:
+                        goals = (alt_goals[1], alt_goals[0])
+                if goals is None:
+                    status = results_mod.UNKNOWN
+                    rule = "لا نتيجة مسجلة"
+                else:
+                    status = results_mod.settle(
+                        str(row["pick"] or ""), str(row["market"] or ""), goals[0], goals[1]
+                    )
+                    rule = f"{goals[0]}-{goals[1]}"
+                self._conn.execute(
+                    "INSERT INTO settlements (source_id, ticket_id, status, rule, settled_at) "
+                    "VALUES (?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET "
+                    "ticket_id=excluded.ticket_id, status=excluded.status, "
+                    "rule=excluded.rule, settled_at=excluded.settled_at",
+                    (int(row["source_id"]), int(row["ticket_id"]), status, rule, now),
+                )
+                if status == results_mod.WIN:
+                    counts["wins"] += 1
+                    counts["settled"] += 1
+                elif status == results_mod.LOSS:
+                    counts["losses"] += 1
+                    counts["settled"] += 1
+                else:
+                    counts["unknown"] += 1
+            self._conn.commit()
+        return counts
+
+    def channel_stats(self) -> List[Dict[str, Any]]:
+        """نجاح كل قناة: توقعات، محسومة، صحيحة، ونسبة."""
+        with self._lock:
+            assert self._conn is not None
+            rows = self._conn.execute(
+                "SELECT ts.channel AS channel, "
+                "COUNT(*) AS total, "
+                "SUM(CASE WHEN s.status IN ('win','loss') THEN 1 ELSE 0 END) AS settled, "
+                "SUM(CASE WHEN s.status='win' THEN 1 ELSE 0 END) AS wins "
+                "FROM ticket_sources ts "
+                "LEFT JOIN settlements s ON s.source_id = ts.id "
+                "WHERE ts.channel<>'' "
+                "GROUP BY ts.channel ORDER BY total DESC, channel"
+            ).fetchall()
+        return [
+            {
+                "channel": str(row["channel"]),
+                "total": int(row["total"] or 0),
+                "settled": int(row["settled"] or 0),
+                "wins": int(row["wins"] or 0),
+            }
+            for row in rows
+        ]
 
     def alias_rows(self) -> List[Dict[str, Any]]:
         """كل التجاوزات المحفوظة في القاعدة."""

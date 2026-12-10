@@ -219,6 +219,8 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
     app.add_handler(CommandHandler("last4", bot.cmd_last4))
     app.add_handler(CommandHandler("pull", bot.cmd_pull))
     app.add_handler(CommandHandler("backup", bot.cmd_backup))
+    app.add_handler(CommandHandler("result", bot.cmd_result))
+    app.add_handler(CommandHandler("stats", bot.cmd_stats))
     app.add_handler(CallbackQueryHandler(bot.on_callback))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, bot.on_message))
     app.add_error_handler(on_error)
@@ -227,10 +229,22 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """يسجّل الخطأ كاملاً في السجل، بلا طباعة أي مفتاح."""
+    """يسجّل الخطأ كاملاً في السجل، ويُرسل تنبيهاً مختصراً بلا أسرار."""
     logger.error(
         "handler error: %s", type(context.error).__name__, exc_info=context.error
     )
+    try:
+        services = context.application.bot_data.get("services")
+        settings = getattr(services, "settings", None)
+        if settings is None or not isinstance(context.error, BaseException):
+            return
+        from app.alerts import send_alert
+
+        await send_alert(
+            context.application.bot, settings, context.error, where=type(update).__name__
+        )
+    except Exception as exc:  # noqa: BLE001 - التنبيه لا يُسقط معالج الأخطاء
+        logger.debug("تعذر تنبيه الخطأ: %s", type(exc).__name__)
 
 
 def _close_app(app: Application) -> None:
