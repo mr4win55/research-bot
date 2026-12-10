@@ -108,8 +108,33 @@ async def pin_backup(bot: Any, message: Any) -> bool:
         return False
 
 
+def _valid_sqlite(path: str) -> bool:
+    """هل الملف قاعدة SQLite سليمة يمكن فتحها؟"""
+    import sqlite3
+
+    try:
+        with open(path, "rb") as handle:
+            if not handle.read(16).startswith(b"SQLite format 3"):
+                return False
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+        try:
+            conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+        finally:
+            conn.close()
+        return True
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("نسخة غير صالحة (%s): %s", os.path.basename(path), type(exc).__name__)
+        return False
+
+
 def _restore_zip(settings: Any, zip_path: str) -> str:
-    """يستخرج matches.db و archive.db من ملف zip إلى مساراتها."""
+    """يستخرج matches.db و archive.db و bot_state.db من ملف zip إلى مساراتها.
+
+    لا يُستبدل أي ملف محلي إلا بعد التحقق من أن المستخرج قاعدة SQLite سليمة،
+    حتى لا تدمّر نسخة تالفة البيانات الحالية.
+    """
+    import shutil
+    import tempfile
     import zipfile
 
     archive_path = settings.archive_db_path
@@ -119,19 +144,32 @@ def _restore_zip(settings: Any, zip_path: str) -> str:
     mapping = {
         os.path.basename(archive_path): archive_path,
         "matches.db": matches_path,
+        "bot_state.db": settings.state_db_path,
     }
+    restored = 0
     try:
-        with zipfile.ZipFile(zip_path) as zf:
+        with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as work:
+            staged = []
             for info in zf.infolist():
                 base = os.path.basename(info.filename)
-                if base in mapping and not info.is_dir():
-                    target = mapping[base]
-                    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-                    with zf.open(info) as src, open(target, "wb") as dst:
-                        import shutil
-                        shutil.copyfileobj(src, dst)
+                if base not in mapping or info.is_dir():
+                    continue
+                temp_path = os.path.join(work, base)
+                with zf.open(info) as src, open(temp_path, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                if not _valid_sqlite(temp_path):
+                    logger.warning("تخطي %s من النسخة: ملف غير صالح", base)
+                    continue
+                staged.append((temp_path, mapping[base]))
+            # الاستبدال بعد التحقق من كل الملفات (استبدال ذرّي لكل ملف)
+            for temp_path, target in staged:
+                os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+                os.replace(temp_path, target)
+                restored += 1
     except (zipfile.BadZipFile, OSError) as exc:
         logger.warning("تعذر استخراج النسخة zip: %s", type(exc).__name__)
+        return "invalid"
+    if not restored:
         return "invalid"
     return "zip"
 

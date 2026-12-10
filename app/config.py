@@ -90,6 +90,8 @@ class Settings:
     pull_interval_minutes: int = 0
     # فاصل (ساعات) للنسخ الاحتياطي (0 = معطل)
     backup_interval_hours: int = 6
+    # نسخة أخيرة عند الإيقاف/النشر قبل أن يمسح Render القرص
+    backup_on_shutdown: bool = True
 
     archive_db_path: str = "secretary.db"
     archive_txt_path: str = "archive_dump.txt"
@@ -179,6 +181,7 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         telegram_string_session=(env.get("TELEGRAM_STRING_SESSION") or "").strip(),
         pull_interval_minutes=max(0, _number(env, "PULL_INTERVAL_MINUTES", 0)),
         backup_interval_hours=max(0, _number(env, "BACKUP_INTERVAL_HOURS", 6)),
+        backup_on_shutdown=_flag(env, "BACKUP_ON_SHUTDOWN", True),
         archive_db_path=_text(env, "ARCHIVE_DB_PATH", "secretary.db"),
         archive_txt_path=_text(env, "ARCHIVE_TXT_PATH", "archive_dump.txt"),
         state_db_path=_text(env, "STATE_DB_PATH", "bot_state.db"),

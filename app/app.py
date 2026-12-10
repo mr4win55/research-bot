@@ -1,5 +1,12 @@
 """تركيب تطبيق تيليجرام، منفذ الصحة، والتشغيل الآمن.
 
+ترتيب الإقلاع مهم لثبات البيانات:
+1. سجلات آمنة (تحجب التوكن والمفاتيح).
+2. استعادة آخر نسخة مثبّتة في قناة الأرشيف **قبل** فتح أي قاعدة بيانات،
+   وإلا فُتحت ``matches.db`` القديمة (الفارغة) بعد مسح Render للقرص.
+3. بناء الخدمات ثم التشغيل.
+4. عند الإيقاف (SIGTERM من Render) نسخة أخيرة قبل مسح القرص.
+
 لا تُطبع أي أسرار في السجلات: التوكن لا يظهر في أي رسالة سجل، ومسار
 الويب هو الشيء الوحيد الذي يحتوي التوكن ولا يُسجَّل.
 """
@@ -7,13 +14,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import threading
 import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Optional
+from typing import Any, Callable, Dict, Optional
 
 from telegram import Update
 from telegram.error import Conflict, TelegramError
@@ -31,11 +39,16 @@ from app.ai.cloudflare import CloudflareAIClient
 from app.ai.gemini import GeminiClient
 from app.archive.reader import ArchiveReader
 from app.archive.restore import restore_from_channel
+from app.backup import backup_databases
 from app.config import Settings, load_settings
 from app.handlers.bot import Bot
+from app.logging_setup import configure_logging, sensitive_values
 from app.storage.state import StateManager
 
 logger = logging.getLogger(__name__)
+
+_STARTED_AT = time.time()
+StatusProvider = Callable[[], Dict[str, Any]]
 
 
 @dataclass
@@ -63,16 +76,6 @@ class Services:
             self.bot.match_store.close()
         except Exception as exc:  # noqa: BLE001
             logger.warning("تعذر إغلاق قاعدة التذاكر: %s", type(exc).__name__)
-
-
-def configure_logging(level: int = logging.INFO) -> None:
-    """يهيّئ السجلات ويخفض ضجيج HTTP حتى لا تظهر الروابط والمفاتيح."""
-    logging.basicConfig(
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        level=level,
-    )
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def build_services(settings: Settings) -> Services:
@@ -104,59 +107,86 @@ def build_services(settings: Settings) -> Services:
     return services
 
 
-def build_application(settings: Optional[Settings] = None) -> Application:
+async def _restore_async(settings: Settings) -> str:
+    """ينزّل النسخة المثبّتة ويستعيدها قبل فتح قواعد البيانات."""
+    from telegram import Bot as TelegramBot
+
+    reader = ArchiveReader(settings)
+    try:
+        async with TelegramBot(settings.telegram_bot_token) as bot:
+            return await restore_from_channel(bot, settings, reader)
+    finally:
+        reader.close()
+
+
+def restore_before_services(settings: Settings) -> str:
+    """يستعيد النسخة الاحتياطية قبل بناء الخدمات. يعيد نص الحالة."""
+    if not settings.archive_auto_restore:
+        return "الاستعادة التلقائية مغلقة (ARCHIVE_AUTO_RESTORE=0)."
+    if settings.archive_channel_id is None:
+        return "لا توجد قناة أرشيف مضبوطة (ARCHIVE_CHANNEL_ID)."
+    try:
+        note = asyncio.run(_restore_async(settings))
+    except Exception as exc:  # noqa: BLE001 - فشل الاستعادة لا يمنع التشغيل
+        logger.warning("فشل الاستعادة التلقائية: %s", type(exc).__name__)
+        return "تعذرت الاستعادة التلقائية عند الإقلاع."
+    logger.info("استعادة الأرشيف: %s", note)
+    return note
+
+
+def build_application(settings: Optional[Settings] = None, restore_note: str = "") -> Application:
     """يبني تطبيق ``python-telegram-bot`` بكل معالجاته."""
     settings = settings or load_settings()
     if not settings.telegram_bot_token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN غير مضبوط.")
 
     services = build_services(settings)
+    services.archive.last_restore = restore_note
     bot = services.bot
 
-    async def _post_shutdown(_application: Application) -> None:
-        task = _application.bot_data.get("pull_task")
-        if task is not None and not task.done():
-            task.cancel()
-        btask = _application.bot_data.get("backup_task")
-        if btask is not None and not btask.done():
-            btask.cancel()
+    async def _post_shutdown(application: Application) -> None:
+        for key in ("pull_task", "backup_task"):
+            task = application.bot_data.get(key)
+            if task is not None and not task.done():
+                task.cancel()
+        # نسخة أخيرة قبل أن يمسح Render القرص (النشر يرسل SIGTERM)
+        if settings.backup_on_shutdown and settings.archive_channel_id is not None:
+            try:
+                note = await asyncio.wait_for(
+                    backup_databases(settings, application.bot, reason="إيقاف"), timeout=25
+                )
+                logger.info("نسخة الإيقاف: %s", note)
+            except Exception as exc:  # noqa: BLE001 - الإيقاف لا يفشل أبداً
+                logger.warning("تعذرت نسخة الإيقاف: %s", type(exc).__name__)
         await shared_http.close_client()
         services.close()
 
     async def _on_startup(application: Application) -> None:
-        """يستعيد آخر نسخة أرشيف مثبتة في القناة بعد كل نشر."""
-        note = await restore_from_channel(application.bot, settings, services.archive)
-        services.archive.last_restore = note
-        logger.info("استعادة الأرشيف: %s", note)
-        # سحب تلقائي من قنوات عامة (t.me/s) في الخلفية
-        if getattr(settings, "channel_usernames", ()):
+        """يشغّل السحب التلقائي والنسخ الدوري بعد أن أصبح البوت جاهزاً."""
+        if getattr(settings, "channel_usernames", ()) or getattr(
+            settings, "telegram_string_session", ""
+        ):
             async def _loop() -> None:
-                from app.matches.scrape import pull_channels
+                from app.collector import collect_all
                 from app.concurrency import run_db
+
                 while True:
                     try:
-                        saved = 0
-                        if getattr(settings, "channel_usernames", ()):
-                            from app.matches.scrape import pull_channels
-                            saved += await pull_channels(settings, services.archive, services.cloudflare)
-                        if getattr(settings, "telegram_string_session", ""):
-                            from app.collector.telethon_collector import collect as telethon_collect
-                            saved += await telethon_collect(settings, services.archive, services.cloudflare)
+                        saved = await collect_all(settings, services.archive, services.cloudflare)
                         if saved:
                             await run_db(services.bot.tickets.refresh)
                             logger.info("سحب تلقائي: %d منشور", saved)
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("فشل سحب تلقائي: %s", type(exc).__name__)
-                    interval = max(60, int(getattr(settings, "pull_interval_minutes", 0) or 0) * 60)
+                    interval = int(getattr(settings, "pull_interval_minutes", 0) or 0) * 60
                     if interval <= 60 and not getattr(settings, "pull_interval_minutes", 0):
                         break
-                    await asyncio.sleep(interval)
+                    await asyncio.sleep(max(60, interval))
             application.bot_data["pull_task"] = asyncio.ensure_future(_loop())
 
         # نسخ احتياطي دوري لقواعد البيانات إلى قناة الأرشيف
         if getattr(settings, "archive_channel_id", None) and getattr(settings, "backup_interval_hours", 0):
             async def _backup_loop() -> None:
-                from app.backup import backup_databases
                 await asyncio.sleep(120)
                 while True:
                     try:
@@ -217,7 +247,7 @@ def _close_app(app: Application) -> None:
         logger.debug("تعذر إغلاق عميل HTTP: %s", type(exc).__name__)
 
 
-def run_polling_resilient(settings: Settings) -> bool:
+def run_polling_resilient(settings: Settings, restore_note: str = "") -> bool:
     """يشغّل long polling ويعيد المحاولة عند تعارض النشر.
 
     أثناء النشر تبقى النسخة القديمة تعمل، فتنافس الجديدة على getUpdates
@@ -228,7 +258,11 @@ def run_polling_resilient(settings: Settings) -> bool:
     delay = max(1, settings.poll_conflict_delay)
 
     for attempt in range(1, retries + 1):
+        # نداء بإعداد واحد: بعض الاختبارات تستبدل الدالة ببديل مبسّط
         app = build_application(settings)
+        services = app.bot_data.get("services")
+        if restore_note and services is not None:
+            services.archive.last_restore = restore_note
         try:
             app.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
             return True
@@ -256,13 +290,45 @@ def run_polling_resilient(settings: Settings) -> bool:
 
 
 class _HealthHandler(BaseHTTPRequestHandler):
-    """يرد ``OK`` على أي طلب، ليبقى Render/UptimeRobot راضياً."""
+    """منفذ صحة خفيف: ``/health`` تفاصيل، و``/`` و``/ping`` رد OK.
+
+    لا يلمس تيليجرام ولا الذكاء الاصطناعي، لذلك لا يستهلك أي حصة.
+    """
+
+    server_version = "research-bot"
+
+    def _send(self, code: int, body: bytes, content_type: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _payload(self) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "status": "ok",
+            "uptime_seconds": int(time.time() - _STARTED_AT),
+        }
+        provider = getattr(self.server, "status_provider", None)
+        if provider is not None:
+            try:
+                payload.update(provider() or {})
+            except Exception as exc:  # noqa: BLE001 - الصحة لا تفشل
+                payload["detail_error"] = type(exc).__name__
+        return payload
 
     def do_GET(self) -> None:  # noqa: N802 - اسم يفرضه BaseHTTPRequestHandler
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(b"OK")
+        path = (self.path or "/").split("?", 1)[0].rstrip("/") or "/"
+        if path in ("/health", "/healthz"):
+            body = json.dumps(self._payload(), ensure_ascii=False).encode("utf-8")
+            self._send(200, body, "application/json; charset=utf-8")
+            return
+        if path in ("/", "/ping"):
+            self._send(200, b"OK", "text/plain; charset=utf-8")
+            return
+        self._send(404, b"Not Found", "text/plain; charset=utf-8")
 
     do_HEAD = do_GET
 
@@ -270,15 +336,33 @@ class _HealthHandler(BaseHTTPRequestHandler):
         return
 
 
-def start_health_server(port: int) -> Optional[HTTPServer]:
+def status_provider(settings: Settings, restore_note: str = "") -> StatusProvider:
+    """يربط ``/health`` بحالة الملفات والاستعادة، بلا أي استعلام ثقيل."""
+    matches_path = os.path.join(os.path.dirname(settings.state_db_path) or ".", "matches.db")
+
+    def snapshot() -> Dict[str, Any]:
+        return {
+            "matches_db": os.path.exists(matches_path),
+            "archive_db": os.path.exists(settings.archive_db_path),
+            "boot_restore": restore_note,
+            "backup_on_shutdown": settings.backup_on_shutdown,
+        }
+
+    return snapshot
+
+
+def start_health_server(
+    port: int, provider: Optional[StatusProvider] = None
+) -> Optional[HTTPServer]:
     """يشغّل خادم صحة صغيراً في خيط خفي ويعيده (أو ``None`` عند الفشل)."""
     try:
         server = HTTPServer(("0.0.0.0", port), _HealthHandler)
     except OSError as exc:
         logger.warning("تعذر تشغيل منفذ الصحة على %s: %s", port, exc)
         return None
+    server.status_provider = provider  # type: ignore[attr-defined]
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    logger.info("منفذ الصحة يعمل على %s", port)
+    logger.info("منفذ الصحة يعمل على %s (/health و /ping)", port)
     return server
 
 
@@ -297,14 +381,16 @@ def main() -> int:
     """نقطة التشغيل: polling أو webhook حسب ``WEBHOOK_URL``."""
     configure_logging()
     settings = load_settings()
+    configure_logging(secrets=sensitive_values(settings))
     if not settings.telegram_bot_token:
         logger.error("TELEGRAM_BOT_TOKEN غير مضبوط — لا يمكن التشغيل.")
         return 1
 
     health: Optional[HTTPServer] = None
     try:
+        restore_note = restore_before_services(settings)
         if settings.webhook_url:
-            app = build_application(settings)
+            app = build_application(settings, restore_note)
             path = settings.telegram_bot_token
             logger.info("التشغيل عبر webhook على المنفذ %s", settings.port)
             app.run_webhook(
@@ -316,9 +402,9 @@ def main() -> int:
                 allowed_updates=Update.ALL_TYPES,
             )
             return 0
-        health = start_health_server(settings.port)
+        health = start_health_server(settings.port, status_provider(settings, restore_note))
         logger.info("التشغيل عبر long polling")
-        return 0 if run_polling_resilient(settings) else 1
+        return 0 if run_polling_resilient(settings, restore_note) else 1
     except RuntimeError as exc:
         logger.error("%s", exc)
         return 1
@@ -338,7 +424,9 @@ __all__ = [
     "build_services",
     "configure_logging",
     "main",
+    "restore_before_services",
     "run_polling_resilient",
     "start_health_server",
+    "status_provider",
     "stop_health_server",
 ]

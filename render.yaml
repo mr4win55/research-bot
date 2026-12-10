@@ -13,7 +13,7 @@ services:
     buildCommand: pip install -r requirements.txt
     # start.sh يختار مفسّر .venv الذي ثبّت فيه البناء المكتبات.
     startCommand: bash start.sh
-    healthCheckPath: /
+    healthCheckPath: /health
     autoDeploy: true
     envVars:
       - key: PYTHON_VERSION
@@ -35,6 +35,12 @@ services:
       # استعادة النسخة المثبتة في قناة الأرشيف بعد كل نشر (القرص المجاني يضيع)
       - key: ARCHIVE_AUTO_RESTORE
         value: "1"
+      # نسخة أخيرة عند الإيقاف/النشر قبل مسح القرص
+      - key: BACKUP_ON_SHUTDOWN
+        value: "1"
+      # نسخة دورية كل 6 ساعات
+      - key: BACKUP_INTERVAL_HOURS
+        value: "6"
       # بحث ويب مجاني بلا مفاتيح (Google News / Bing / ويكيبيديا)
       - key: WEB_SEARCH
         value: "1"
