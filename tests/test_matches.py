@@ -257,8 +257,8 @@ def test_merge_duplicates_removes_old_rows(settings: Settings) -> None:
         store.close()
 
 
-def test_different_picks_stay_separate(settings: Settings) -> None:
-    """ markets مختلفة (1 وBTTS وO2.5) لا تُدمج، كل رهان صف."""
+def test_different_picks_collapse_into_one_row(settings: Settings) -> None:
+    """ markets مختلفة (1 وBTTS وO2.5) تُجمع في صف واحد مع كل توقع."""
     store = MatchStore(settings)
     try:
         store.sync(
@@ -271,8 +271,12 @@ def test_different_picks_stay_separate(settings: Settings) -> None:
         assert len(store.rows(include_shown=True)) == 3
         removed = store.merge_duplicates()
         removed += store.collapse_matches()
-        assert removed == 0
-        assert len(store.rows(include_shown=True)) == 3
+        assert removed == 2
+        rows = store.rows(include_shown=True)
+        assert len(rows) == 1
+        assert "1 1.50" in rows[0]["pick"]
+        assert "BTTS 1.80" in rows[0]["pick"]
+        assert "O2.5 1.90" in rows[0]["pick"]
     finally:
         store.close()
 
