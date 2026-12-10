@@ -190,13 +190,20 @@ class TicketsMixin(HandlerBase):
             return tickets[-4:]
 
         tickets = await run_db(_extract, self.tickets.settings)
-        keys = await run_db(self.tickets.store.dedupe_keys)
-        new_tickets = [t for t in tickets if t.dedupe_key() not in keys]
-        rows = [t.as_row() for t in new_tickets]
+        # إزالة التكرار داخل الـ4 (نفس التوقع لا يُعرض مرتين)
+        seen_keys = set()
+        distinct = []
+        for t in tickets:
+            k = t.dedupe_key()
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            distinct.append(t)
+        rows = [t.as_row() for t in distinct]
         if not rows:
             await self.reply(
                 context.bot, chat_id,
-                "📭 لا توجد تذاكر جديدة في آخر 4 (كلها مستخرجة سابقاً).",
+                "📭 لا توجد تذاكر في آخر 4.",
             )
             return
         title = "🎟 **آخر 4 تذاكر من الأرشيف**"
