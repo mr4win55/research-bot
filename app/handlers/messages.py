@@ -60,11 +60,34 @@ class MessagesMixin(HandlerBase):
         """يحفظ منشورات قناة الأرشيف ويستورد النسخ المرفوعة."""
         if not post.chat:
             return
-        if self.settings.archive_channel_id is not None:
-            if post.chat.id != self.settings.archive_channel_id:
-                return
+        # قنوات التوقعات: قائمة source أو قناة الأرشيف (fallback)
+        source_ids = getattr(self.settings, "source_channel_ids", frozenset())
+        if not source_ids and self.settings.archive_channel_id is not None:
+            source_ids = frozenset({self.settings.archive_channel_id})
+        if not source_ids:
+            return
+        if post.chat.id not in source_ids:
+            return
         source = post.chat.title or str(post.chat.id)
         body = (post.text or post.caption or "").strip()
+        # تنزيل الصورة إلى bytes + OCR
+        image_text = ""
+        image_file_id = None
+        image_mime = "image/jpeg"
+        if getattr(post, "photo", None):
+            image_file_id = post.photo[-1].file_id
+        elif getattr(post, "document", None) and (post.document.mime_type or "").startswith("image/"):
+            image_file_id = post.document.file_id
+            image_mime = post.document.mime_type or "image/jpeg"
+        if image_file_id and self.cloudflare.configured:
+            try:
+                tg_file = await context.bot.get_file(image_file_id)
+                data = await tg_file.download_as_bytearray()
+                image_text = await self.cloudflare.ocr_image(bytes(data), mime=image_mime) or ""
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("تعذر استخراج نص الصورة: %s", type(exc).__name__)
+        if image_text:
+            body = (body + "\n[نص مستخرج من الصورة: " + image_text + "]").strip()
         if body and BACKUP_MARK not in norm(body):
             date = ""
             if post.date:

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 from typing import Any, Dict, Optional
 
@@ -141,6 +142,52 @@ class CloudflareAIClient:
         return await self.complete(
             analysis_prompt(query, archive_bundle, ext), max_tokens=1400
         )
+
+    async def ocr_image(
+        self, image_bytes: bytes, mime: str = "image/jpeg"
+    ) -> Optional[str]:
+        """يستخرج نصاً من صورة عبر نموذج رؤية Cloudflare (Moondream)."""
+        if not self.configured or not image_bytes:
+            return None
+        model = getattr(self.settings, "cloudflare_vision_model", "") or "@cf/moondream/moondream3.1-9B-A2B"
+        est_neurons = 800
+        if not await self.state.acan_use_cloudflare(est_neurons):
+            logger.info("تجاوز حد Cloudflare — تخطي OCR")
+            return None
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        data_uri = f"data:{mime};base64,{b64}"
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json",
+        }
+        url = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            f"{self.account_id}/ai/run/{model}"
+        )
+        try:
+            response = await shared_http.get_client().post(
+                url,
+                headers=headers,
+                json={
+                    "task": "query",
+                    "image": data_uri,
+                    "question": "Extract all text from this image exactly as written, preserving line breaks.",
+                    "max_tokens": 2048,
+                },
+            )
+            if response.status_code != 200:
+                logger.info("CF vision رد %s", response.status_code)
+                return None
+            payload = (response.json() or {}).get("result") or {}
+            text = ""
+            if isinstance(payload, dict):
+                text = str(payload.get("answer") or payload.get("response") or "").strip()
+            if text:
+                await self.state.arecord_cloudflare_usage(est_neurons)
+            return text or None
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("CF vision failed: %s", type(exc).__name__)
+            return None
 
 
 __all__ = ["CloudflareAIClient", "extract_text"]

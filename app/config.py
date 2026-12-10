@@ -78,6 +78,8 @@ class Settings:
 
     allowed_chat_ids: FrozenSet[int] = frozenset()
     archive_channel_id: Optional[int] = None
+    # قنوات التوقعات (منشورات + صور) التي يقرأ منها البوت مباشرة
+    source_channel_ids: FrozenSet[int] = frozenset()
 
     archive_db_path: str = "secretary.db"
     archive_txt_path: str = "archive_dump.txt"
@@ -104,6 +106,7 @@ class Settings:
     cloudflare_account_id: str = ""
     # llama أولاً: يرد نصاً مباشراً، أما موديلات التفكير فترد أحياناً بحقل reasoning
     cloudflare_ai_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    cloudflare_vision_model: str = "@cf/moondream/moondream3.1-9B-A2B"
     cloudflare_fallback_models: Tuple[str, ...] = (
         "@cf/meta/llama-4-scout-17b-16e-instruct",
         "@cf/openai/gpt-oss-20b",
@@ -159,6 +162,7 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         cloudflare_ai_token=_text(env, "CLOUDFLARE_AI_TOKEN"),
         allowed_chat_ids=_chat_ids(env, "ALLOWED_CHAT_ID"),
         archive_channel_id=_optional_id(env, "ARCHIVE_CHANNEL_ID"),
+        source_channel_ids=_chat_ids(env, "SOURCE_CHANNEL_IDS"),
         archive_db_path=_text(env, "ARCHIVE_DB_PATH", "secretary.db"),
         archive_txt_path=_text(env, "ARCHIVE_TXT_PATH", "archive_dump.txt"),
         state_db_path=_text(env, "STATE_DB_PATH", "bot_state.db"),
@@ -181,6 +185,9 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         cloudflare_account_id=_text(env, "CLOUDFLARE_ACCOUNT_ID"),
         cloudflare_ai_model=_text(
             env, "CLOUDFLARE_AI_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+        ),
+        cloudflare_vision_model=_text(
+            env, "CLOUDFLARE_VISION_MODEL", "@cf/moondream/moondream3.1-9B-A2B"
         ),
         cloudflare_fallback_models=_items(
             env,
