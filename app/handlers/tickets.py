@@ -27,6 +27,7 @@ FILL_WORDS = ("اكمل", "أكمل", "fill")
 EXPORT_WORDS = ("تصدير", "export", "csv")
 LAST4_WORDS = ("last4", "last", "اخر4", "آخر4", "recent4")
 PULL_WORDS = ("pull", "سحب", "جلب")
+BACKUP_WORDS = ("backup", "نسخ", "نسخة")
 RESET_WORDS = ("اعادة", "إعادة", "reset")
 
 _DATE_ARG = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -266,6 +267,21 @@ class TicketsMixin(HandlerBase):
             "شغّل `/table` أو `/last4` لعرض التذاكر.",
         )
 
+    async def cmd_backup(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """/backup — نسخ احتياطي لقواعد البيانات إلى قناة الأرشيف."""
+        if not self.is_allowed(update):
+            return
+        chat_id = update.effective_chat.id
+        await self.typing(context.bot, chat_id)
+        await self.reply(context.bot, chat_id, "⏳ جاري إنشاء نسخة احتياطية…")
+        from app.backup import backup_databases
+        try:
+            note = await backup_databases(self.settings, context.bot)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("فشل النسخ الاحتياطي")
+            note = f"⚠️ توقف: {type(exc).__name__}: {exc}"[:200]
+        await self.reply(context.bot, chat_id, note)
+
     async def try_ticket_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE, raw: str
     ) -> bool:
@@ -301,6 +317,10 @@ class TicketsMixin(HandlerBase):
         if name in PULL_WORDS:
             context.args = args
             await self.cmd_pull(update, context)
+            return True
+        if name in BACKUP_WORDS:
+            context.args = args
+            await self.cmd_backup(update, context)
             return True
         return False
 

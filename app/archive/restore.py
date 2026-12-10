@@ -61,7 +61,10 @@ async def restore_from_channel(bot: Any, settings: Any, archive: ArchiveReader) 
     try:
         telegram_file = await bot.get_file(document.file_id)
         await telegram_file.download_to_drive(custom_path=tmp)
-        status = await _run(archive.import_file, tmp, name)
+        if name.lower().endswith(".zip"):
+            status = await _run(_restore_zip, settings, tmp)
+        else:
+            status = await _run(archive.import_file, tmp, name)
     except (TelegramError, OSError) as exc:
         logger.warning("تعذر تنزيل النسخة المثبتة: %s", type(exc).__name__)
         return "تعذر تنزيل النسخة المثبتة من القناة."
@@ -72,7 +75,7 @@ async def restore_from_channel(bot: Any, settings: Any, archive: ArchiveReader) 
             except OSError:
                 pass
 
-    if status not in ("db", "txt"):
+    if status not in ("db", "txt", "zip"):
         return "الملف المثبّت ليس نسخة صالحة."
     try:
         info = await _run(archive.warm_index)
@@ -103,6 +106,34 @@ async def pin_backup(bot: Any, message: Any) -> bool:
     except TelegramError as exc:
         logger.info("تعذر تثبيت النسخة (هل البوت مشرف؟): %s", type(exc).__name__)
         return False
+
+
+def _restore_zip(settings: Any, zip_path: str) -> str:
+    """يستخرج matches.db و archive.db من ملف zip إلى مساراتها."""
+    import zipfile
+
+    archive_path = settings.archive_db_path
+    matches_dir = os.path.dirname(settings.state_db_path) or "."
+    os.makedirs(matches_dir, exist_ok=True)
+    matches_path = os.path.join(matches_dir, "matches.db")
+    mapping = {
+        os.path.basename(archive_path): archive_path,
+        "matches.db": matches_path,
+    }
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            for info in zf.infolist():
+                base = os.path.basename(info.filename)
+                if base in mapping and not info.is_dir():
+                    target = mapping[base]
+                    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+                    with zf.open(info) as src, open(target, "wb") as dst:
+                        import shutil
+                        shutil.copyfileobj(src, dst)
+    except (zipfile.BadZipFile, OSError) as exc:
+        logger.warning("تعذر استخراج النسخة zip: %s", type(exc).__name__)
+        return "invalid"
+    return "zip"
 
 
 __all__ = ["restore_from_channel", "pin_backup"]

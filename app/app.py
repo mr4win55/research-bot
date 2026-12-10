@@ -117,6 +117,9 @@ def build_application(settings: Optional[Settings] = None) -> Application:
         task = _application.bot_data.get("pull_task")
         if task is not None and not task.done():
             task.cancel()
+        btask = _application.bot_data.get("backup_task")
+        if btask is not None and not btask.done():
+            btask.cancel()
         await shared_http.close_client()
         services.close()
 
@@ -144,6 +147,20 @@ def build_application(settings: Optional[Settings] = None) -> Application:
                     await asyncio.sleep(interval)
             application.bot_data["pull_task"] = asyncio.ensure_future(_loop())
 
+        # نسخ احتياطي دوري لقواعد البيانات إلى قناة الأرشيف
+        if getattr(settings, "archive_channel_id", None) and getattr(settings, "backup_interval_hours", 0):
+            async def _backup_loop() -> None:
+                from app.backup import backup_databases
+                await asyncio.sleep(120)
+                while True:
+                    try:
+                        note = await backup_databases(settings, application.bot)
+                        logger.info("نسخ احتياطي: %s", note)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("فشل النسخ الاحتياطي: %s", type(exc).__name__)
+                    await asyncio.sleep(max(3600, int(settings.backup_interval_hours) * 3600))
+            application.bot_data["backup_task"] = asyncio.ensure_future(_backup_loop())
+
     app = (
         Application.builder()
         .token(settings.telegram_bot_token)
@@ -165,6 +182,7 @@ def build_application(settings: Optional[Settings] = None) -> Application:
     app.add_handler(CommandHandler("reset", bot.cmd_reset))
     app.add_handler(CommandHandler("last4", bot.cmd_last4))
     app.add_handler(CommandHandler("pull", bot.cmd_pull))
+    app.add_handler(CommandHandler("backup", bot.cmd_backup))
     app.add_handler(CallbackQueryHandler(bot.on_callback))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, bot.on_message))
     app.add_error_handler(on_error)

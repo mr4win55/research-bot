@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass, field, replace
 from typing import FrozenSet, Mapping, Optional, Tuple
 
-IMPORT_EXT: Tuple[str, ...] = (".db", ".sqlite", ".sqlite3", ".txt")
+IMPORT_EXT: Tuple[str, ...] = (".db", ".sqlite", ".sqlite3", ".txt", ".zip")
 MAX_DOWNLOAD = 19 * 1024 * 1024  # حد تيليجرام لتنزيل الملفات = 20MB
 
 
@@ -84,6 +84,8 @@ class Settings:
     channel_usernames: Tuple[str, ...] = ()
     # فاصل (دقائق) للسحب التلقائي (0 = معطل، يدوي فقط)
     pull_interval_minutes: int = 0
+    # فاصل (ساعات) للنسخ الاحتياطي (0 = معطل)
+    backup_interval_hours: int = 6
 
     archive_db_path: str = "secretary.db"
     archive_txt_path: str = "archive_dump.txt"
@@ -169,6 +171,7 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         source_channel_ids=_chat_ids(env, "SOURCE_CHANNEL_IDS"),
         channel_usernames=_items(env, "CHANNEL_USERNAMES", ""),
         pull_interval_minutes=max(0, _number(env, "PULL_INTERVAL_MINUTES", 0)),
+        backup_interval_hours=max(0, _number(env, "BACKUP_INTERVAL_HOURS", 6)),
         archive_db_path=_text(env, "ARCHIVE_DB_PATH", "secretary.db"),
         archive_txt_path=_text(env, "ARCHIVE_TXT_PATH", "archive_dump.txt"),
         state_db_path=_text(env, "STATE_DB_PATH", "bot_state.db"),

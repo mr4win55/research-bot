@@ -1,0 +1,132 @@
+============================================================
+RESEARCH-BOT — ملخص كامل للمشروع
+============================================================
+
+1. الهدف
+------------------------------------------------------------
+بوت تيليجرام (Python) يجمع توقعات/تذاكر المراهنة من قنوات
+تيليجرام، يستخرج منها: دوري، مباراة، توقع، أودد، وقت.
+يُخزّنها في SQLite (matches.db) مع إزالة التكرار، ويُقدّمها
+بأوامر (/table, /last4, /missing, /fill, /export, /reset).
+الاستخراج محلي (regex) بدون API في مرحلة الاستخراج.
+
+2. التقنية (Stack)
+------------------------------------------------------------
+- Python 3.11+, python-telegram-bot (long polling)
+- SQLite (matches.db) — archive.db (رسائل خام)
+- Cloudflare Workers AI: Llama 3.3 70B (enrichment), Moondream (OCR)
+- Gemini (fallback/بحث ويب) — اختياري
+- Mistral — اختياري
+- httpx (عميل HTTP مشترك)
+- Render Free (web service), GitHub (main branch)
+- pytest (201 اختبار ناجح)
+
+3. البنية (app/)
+------------------------------------------------------------
+app/
+  app.py          — بناء Application, handlers, lifecycle, restore archive
+  config.py       — Settings من env
+  archive/        — reader/writer (رسائل خام + backup to channel)
+  matches/
+    model.py      — Match dataclass, dedupe_key
+    store.py      — SQLite: sync, merge, collapse, shown keys
+    parse.py      — parsing slips, league/country, CS, cleanup
+    teams.py      — teams, countries, aliases, infer
+    enrich.py     — /fill: web search + Cloudflare strict accept
+    render.py     — صيغة عرض مبسطة
+    service.py    — refresh pipeline
+    scrape.py     — سحب قنوات عامة عبر t.me/s + OCR
+  handlers/
+    tickets.py    — أوامر /table /missing /fill /export /reset /last4 /pull
+    messages.py   — ingestion from channels/forwards
+  ai/
+    cloudflare.py — extract_text, ocr_image (Moondream)
+    http.py       — shared httpx client
+  concurrency.py  — run_db
+  text.py         — normalization
+
+4. نموذج البيانات (Match)
+------------------------------------------------------------
+fields: sport, country, league, home, away, kickoff, pick, odds,
+        source, msg_key, shown_at, notes.
+dedupe_key = date + team1 + team2 + pick (بدون قناة/أودد).
+shown_at != 0 → مستبعد في /last4.
+
+5. التدفق (Ingestion)
+------------------------------------------------------------
+أ) قنوات (admin): SOURCE_CHANNEL_IDS → messages.py → archive → sync.
+ب) إعادة توجيه (forwarded): أي مستخدم يُعيد توجيه منشور/صورة → حفظ.
+ج) قنوات عامة (بدون admin): CHANNEL_USERNAMES → scrape.py (t.me/s) →
+   تنزيل صور → OCR Moondream → archive → sync. تلقائي при startup
+   + /pull يدوي + PULL_INTERVAL_MINUTES (دوري اختياري).
+
+6. التحليل (parse.py)
+------------------------------------------------------------
+- CS X-Y (correct score), O/U, AH, 1X2, BTTS
+- توحيد التوقع: 1, X, 2, 1X, X2, 12, O2.5, U3.5, AH2 -1, CS X-Y
+- الفرق إلى الإنجليزية عبر teams.py (قاموس + aliases)
+- drop tickets without pick
+- collapse_matches: كل توقعات مباراة في صف واحد
+- merge_duplicates: دمج على مستويين
+- مطابقة "اسم داخل اسم": فقط إذا الاسم الأقصر ≥ 2 كلمات
+- teams: _fold, connectors, name_key, same_team
+- _TEAMS expanded; unknown reduced to 2 (لاعب، مصرفي)
+- cleanup: remove "FIFA" prefix, duplicate away
+
+7. /fill (enrich.py)
+------------------------------------------------------------
+- يبحث ويب (Gemini/Cloudflare) ثم Cloudflare JSON صارم
+- fast path من خريطة الفرق (conservative)
+- _accept صارم: canonical country, market validation, league known/ascii
+- needs_work: أولوية للصفوف ناقصة country/league، استبعاد note-only
+- لا يخمّن: إكمال من team/league mappings بدلاً من web evidence (حسب طلب لاحق)
+
+8. أوامر البوت
+------------------------------------------------------------
+/table   — عرض التذاكر (صيغة مبسطة)
+/missing — الصفوف ناقصة
+/fill    — إكمال country/league
+/export  — تصدير
+/reset   — إعادة تعيين
+/last4   — آخر 4 تذاكر (skip shown, fallback raw last4, mark shown)
+/pull    — سحب قنوات عامة (t.me/s)
+/status  — حالة
+
+9. متغيرات البيئة (Render)
+------------------------------------------------------------
+TELEGRAM_BOT_TOKEN, ALLOWED_CHAT_ID, ARCHIVE_CHANNEL_ID,
+SOURCE_CHANNEL_IDS, CHANNEL_USERNAMES, PULL_INTERVAL_MINUTES,
+CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_AI_TOKEN, CLOUDFLARE_VISION_MODEL,
+GEMINI_API_KEY, MISTRAL_API_KEY, BACKUP_CHANNEL (إن وجد).
+
+10. النشر (Render)
+------------------------------------------------------------
+service: srv-dcbcdhd9el5s73c75oug, branch main.
+deploy via API: POST /v1/services/{id}/deploys {"clearCache":"do_not_clear"}
+auth: Bearer $RENDER_API_KEY.
+آخر deploy: live, commit 6f9eda7.
+
+11. الاختبارات
+------------------------------------------------------------
+tests/test_matches.py, tests/test_websearch.py — 201 passed.
+Milan/Inter name-in-name + different picks + same-pick merge tests.
+
+12. القيود/المشاكل المعروفة
+------------------------------------------------------------
+- ~2 صف (لاعب، مصرفي) خردة OCR — aliases needed.
+- أخطاء OCR أصلية (O1 vs O1.5، تواريخ خاطئة) تُعلَّم ⚠ ولا تُخمَّن.
+- 48 صف country/league فارغ (سليپات بدون سطر الدوري) — إدخال يدوي.
+- OCR live غير مختبر محلياً (لا مفاتيح).
+- UptimeRobot (مجاني) لم يُضبط (للحفاظ على Render free من النوم).
+- لا admin في قنوات التوقعات (حل: scrape t.me/s أو forward).
+- Render Free: service sleeps after inactivity.
+
+13. التغييرات الأخيرة (commits)
+------------------------------------------------------------
+6f9eda7: سحب تلقائي من قنوات عامة при startup (+ دوري اختياري)
+ea6aa41: سحب قنوات عامة عبر t.me/s + /pull
+1b76510: forwarded ingestion + OCR + source channels
+
+============================================================
+نهاية الملخص
+============================================================
