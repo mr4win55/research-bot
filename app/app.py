@@ -183,7 +183,7 @@ def run_polling_resilient(settings: Settings) -> bool:
     for attempt in range(1, retries + 1):
         app = build_application(settings)
         try:
-            app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+            app.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
             return True
         except Conflict:
             _close_app(app)
@@ -265,7 +265,7 @@ def main() -> int:
                 port=settings.port,
                 url_path=path,
                 webhook_url=f"{settings.webhook_url.rstrip('/')}/{path}",
-                drop_pending_updates=True,
+                drop_pending_updates=False,
                 allowed_updates=Update.ALL_TYPES,
             )
             return 0
