@@ -142,6 +142,7 @@ def build_application(settings: Optional[Settings] = None) -> Application:
     app.add_handler(CommandHandler("fill", bot.cmd_fill))
     app.add_handler(CommandHandler("export", bot.cmd_export))
     app.add_handler(CommandHandler("reset", bot.cmd_reset))
+    app.add_handler(CommandHandler("last4", bot.cmd_last4))
     app.add_handler(CallbackQueryHandler(bot.on_callback))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, bot.on_message))
     app.add_error_handler(on_error)

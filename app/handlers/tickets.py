@@ -25,6 +25,7 @@ TABLE_WORDS = ("جدول", "التذاكر", "تذاكر", "table", "tickets")
 MISSING_WORDS = ("ناقص", "ناقصة", "missing")
 FILL_WORDS = ("اكمل", "أكمل", "fill")
 EXPORT_WORDS = ("تصدير", "export", "csv")
+LAST4_WORDS = ("last4", "last", "اخر4", "آخر4", "recent4")
 RESET_WORDS = ("اعادة", "إعادة", "reset")
 
 _DATE_ARG = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -173,6 +174,36 @@ class TicketsMixin(HandlerBase):
             f"♻️ أُعيد تعليم {count} تذكرة كغير معروضة.",
         )
 
+    async def cmd_last4(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """/last4 — آخر 4 تذاكر من الأرشيف (بدون تكرار المستخرجة سابقاً)."""
+        if not self.is_allowed(update):
+            return
+        chat_id = update.effective_chat.id
+        await self.typing(context.bot, chat_id)
+        await self._sync()
+
+        def _extract(settings):
+            from app.matches.source import read_archive_messages
+            from app.matches.parse import parse_messages
+            msgs = read_archive_messages(settings)
+            tickets = parse_messages(msgs)
+            return tickets[-4:]
+
+        tickets = await run_db(_extract, self.tickets.settings)
+        keys = await run_db(self.tickets.store.dedupe_keys)
+        new_tickets = [t for t in tickets if t.dedupe_key() not in keys]
+        rows = [t.as_row() for t in new_tickets]
+        if not rows:
+            await self.reply(
+                context.bot, chat_id,
+                "📭 لا توجد تذاكر جديدة في آخر 4 (كلها مستخرجة سابقاً).",
+            )
+            return
+        title = "🎟 **آخر 4 تذاكر من الأرشيف**"
+        messages = render_table(rows, title, "")
+        for chunk in messages:
+            await self.reply(context.bot, chat_id, chunk)
+
     async def try_ticket_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE, raw: str
     ) -> bool:
@@ -200,6 +231,10 @@ class TicketsMixin(HandlerBase):
             return True
         if name in RESET_WORDS:
             await self.cmd_reset(update, context)
+            return True
+        if name in LAST4_WORDS:
+            context.args = args
+            await self.cmd_last4(update, context)
             return True
         return False
 

@@ -129,6 +129,12 @@ class MatchStore:
         return {"new": new, "updated": updated, "total": total}
 
     # ------------------------------------------------------------------ read
+    def dedupe_keys(self) -> set:
+        """مجموعة مفاتيح التكرار (dedupe_key) الموجودة في القاعدة."""
+        with self._lock:
+            assert self._conn is not None
+            return {str(row[0]) for row in self._conn.execute("SELECT dedupe_key FROM tickets")}
+
     def rows(
         self,
         date: str = "",
