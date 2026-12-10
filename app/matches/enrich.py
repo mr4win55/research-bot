@@ -131,7 +131,7 @@ class Enricher:
                 if not fix:
                     result["skipped"] += 1
                     continue
-                fields = self._accept(row, fix)
+                fields = self._accept(row, fix, evidence.get(int(row["id"]), ""))
                 if not fields:
                     result["skipped"] += 1
                     continue
@@ -140,14 +140,23 @@ class Enricher:
         return result
 
     @staticmethod
-    def _accept(row: Dict[str, Any], fix: Dict[str, Any]) -> Dict[str, str]:
-        """يقبل التصحيح فقط إن كان اسماً إنجليزياً غير فارغ."""
+    def _accept(
+        row: Dict[str, Any], fix: Dict[str, Any], evidence: str = ""
+    ) -> Dict[str, str]:
+        """يقبل التصحيح فقط إن كان اسماً إنجليزياً غير فارغ.
+
+        التاريخ والوقت يُقبلان فقط إذا ظهر التاريخ في دليل البحث، لأن
+        الموديل قد يخترع موعداً بلا مصدر.
+        """
         out: Dict[str, str] = {}
         for name in ("date", "time", "pick", "market"):
             value = str(fix.get(name) or "").strip()
             if value and not str(row.get(name) or "").strip():
-                if name == "date" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-                    continue
+                if name == "date":
+                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                        continue
+                    if value not in evidence:
+                        continue
                 if name == "time" and not re.fullmatch(r"\d{1,2}:\d{2}", value):
                     continue
                 out[name] = value
