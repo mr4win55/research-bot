@@ -99,12 +99,24 @@ class TicketsMixin(HandlerBase):
             return
         chat_id = update.effective_chat.id
         await self.typing(context.bot, chat_id)
-        await self._sync()
-        enricher = self.tickets.enrich(self.cloudflare, self.gemini, limit=18)
-        result = await enricher.fill(limit=18)
         if not self.cloudflare.configured:
             await self.reply(
                 context.bot, chat_id, "⚠️ Cloudflare غير مضبوط، لا يمكن إكمال الناقص."
+            )
+            return
+        await self.reply(
+            context.bot, chat_id, "⏳ أبحث وأكمل التذاكر الناقصة… قد يأخذ دقيقة."
+        )
+        await self._sync()
+        enricher = self.tickets.enrich(self.cloudflare, self.gemini, limit=18)
+        try:
+            result = await enricher.fill(limit=18)
+        except Exception as exc:  # noqa: BLE001 - نُظهر السبب بدل الصمت
+            logger.exception("فشل إكمال التذاكر")
+            await self.reply(
+                context.bot,
+                chat_id,
+                f"⚠️ توقف الإكمال: {type(exc).__name__}: {exc}"[:400],
             )
             return
         await self.reply(

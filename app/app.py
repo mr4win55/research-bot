@@ -150,8 +150,10 @@ def build_application(settings: Optional[Settings] = None) -> Application:
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """يسجّل الخطأ دون طباعة أي بيانات حساسة."""
-    logger.warning("handler error: %s", type(context.error).__name__)
+    """يسجّل الخطأ كاملاً في السجل، بلا طباعة أي مفتاح."""
+    logger.error(
+        "handler error: %s", type(context.error).__name__, exc_info=context.error
+    )
 
 
 def _close_app(app: Application) -> None:
