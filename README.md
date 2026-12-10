@@ -166,6 +166,16 @@ bash start.sh                 # أو: python3 main.py
 | Instances | **1** فقط، لا تزدها أبداً |
 | Auto-Deploy | مفعّل، أو أطفئه وانشر يدوياً |
 | `TELEGRAM_BOT_TOKEN` | توكن **بوت تجريبي منفصل** — نفس التوكن على خدمتين = `Conflict` |
+
+### تعارض `Conflict` أثناء النشر
+
+عند كل نشر تعمل النسخة الجديدة قبل إيقاف القديمة، فتحصل الجديدة على
+`Conflict: terminated by other getUpdates request`. البوت الآن **لا يخرج**
+عند هذا الخطأ: ينتظر ويعيد المحاولة حتى تفرغ الساحة (افتراضياً 12 محاولة،
+بدءاً من 15 ثانية). للتحكم: `POLL_CONFLICT_RETRIES` و`POLL_CONFLICT_DELAY`.
+
+إن بقي التعارض بعد كل المحاولات، فالسبب نسخة أخرى حقيقية: خدمة ثانية بنفس
+التوكن، أو `bash start.sh` يعمل على جهازك. أوقفها ثم أعد النشر.
 | `ALLOWED_CHAT_ID` | محادثتك التجريبية فقط |
 | `ARCHIVE_CHANNEL_ID` | قناة تجريبية منفصلة أو فارغة |
 | الحصص | `GEMINI_DAILY_REQ_LIMIT=50`، `GEMINI_MONTHLY_REQ_LIMIT=500`، `CF_DAILY_NEURON_LIMIT=1000`، `ARCHIVE_SCAN_LIMIT=1000` |

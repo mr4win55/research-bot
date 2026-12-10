@@ -40,6 +40,11 @@ services:
         value: "5000"
       - key: CF_DAILY_NEURON_LIMIT
         value: "10000"
+      # أثناء النشر تعمل نسختان: انتظر بدل الخروج بخطأ Conflict
+      - key: POLL_CONFLICT_RETRIES
+        value: "12"
+      - key: POLL_CONFLICT_DELAY
+        value: "15"
 
 
 #   # ---------- البيئة التجريبية (staging) ----------

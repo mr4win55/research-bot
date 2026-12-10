@@ -136,6 +136,58 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     logger.warning("handler error: %s", type(context.error).__name__)
 
 
+def _close_app(app: Application) -> None:
+    """يغلق قواعد البيانات وعميل HTTP لتطبيق واحد بعد فشل التشغيل."""
+    services = app.bot_data.get("services")
+    if services is not None:
+        try:
+            services.close()
+        except Exception as exc:  # noqa: BLE001 - الإغلاق لا يجب أن يُسقط المحاولة
+            logger.debug("تعذر إغلاق الخدمات: %s", type(exc).__name__)
+    try:
+        asyncio.run(shared_http.close_client())
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("تعذر إغلاق عميل HTTP: %s", type(exc).__name__)
+
+
+def run_polling_resilient(settings: Settings) -> bool:
+    """يشغّل long polling ويعيد المحاولة عند تعارض النشر.
+
+    أثناء النشر تبقى النسخة القديمة تعمل، فتنافس الجديدة على getUpdates
+    وتحصل على ``Conflict``. الخروج هنا يترك البوت متوقفاً بعد موت القديمة،
+    لذلك ننتظر ونجرب من جديد حتى تفرغ الساحة.
+    """
+    retries = max(1, settings.poll_conflict_retries)
+    delay = max(1, settings.poll_conflict_delay)
+
+    for attempt in range(1, retries + 1):
+        app = build_application(settings)
+        try:
+            app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+            return True
+        except Conflict:
+            _close_app(app)
+            if attempt >= retries:
+                logger.warning(
+                    "تعارض مستمر بعد %d محاولات: نسخة أخرى تعمل بنفس التوكن.", retries
+                )
+                return False
+            logger.warning(
+                "تعارض getUpdates: نسخة أخرى من البوت تعمل. إعادة المحاولة خلال %d ثانية "
+                "(محاولة %d/%d).",
+                delay,
+                attempt,
+                retries,
+            )
+            time.sleep(delay)
+            delay = min(delay * 2, 60)
+        except TelegramError as exc:
+            _close_app(app)
+            logger.warning("خطأ تيليجرام عند التشغيل: %s", type(exc).__name__)
+            return False
+    return False
+
+
 class _HealthHandler(BaseHTTPRequestHandler):
     """يرد ``OK`` على أي طلب، ليبقى Render/UptimeRobot راضياً."""
 
@@ -182,15 +234,10 @@ def main() -> int:
         logger.error("TELEGRAM_BOT_TOKEN غير مضبوط — لا يمكن التشغيل.")
         return 1
 
-    try:
-        app = build_application(settings)
-    except RuntimeError as exc:
-        logger.error("%s", exc)
-        return 1
-
     health: Optional[HTTPServer] = None
     try:
         if settings.webhook_url:
+            app = build_application(settings)
             path = settings.telegram_bot_token
             logger.info("التشغيل عبر webhook على المنفذ %s", settings.port)
             app.run_webhook(
@@ -201,28 +248,21 @@ def main() -> int:
                 drop_pending_updates=True,
                 allowed_updates=Update.ALL_TYPES,
             )
-        else:
-            health = start_health_server(settings.port)
-            logger.info("التشغيل عبر long polling")
-            app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
-    except Conflict:
-        logger.warning(
-            "تعارض: نسخة أخرى من البوت تعمل بنفس التوكن. توقفت هذه النسخة بهدوء؛ "
-            "أوقف النسخة القديمة أو أعد النشر."
-        )
-        return 0
+            return 0
+        health = start_health_server(settings.port)
+        logger.info("التشغيل عبر long polling")
+        return 0 if run_polling_resilient(settings) else 1
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        return 1
     except TelegramError as exc:
         logger.warning("خطأ تيليجرام عند التشغيل: %s", type(exc).__name__)
+        return 0
     except KeyboardInterrupt:
         logger.info("إيقاف يدوي.")
+        return 0
     finally:
         stop_health_server(health)
-        if app.running:
-            try:
-                asyncio.run(shared_http.close_client())
-            except Exception as exc:  # noqa: BLE001 - الإغلاق لا يجب أن يُسقط الخروج
-                logger.debug("تعذر إغلاق عميل HTTP: %s", type(exc).__name__)
-    return 0
 
 
 __all__ = [
@@ -231,6 +271,7 @@ __all__ = [
     "build_services",
     "configure_logging",
     "main",
+    "run_polling_resilient",
     "start_health_server",
     "stop_health_server",
 ]

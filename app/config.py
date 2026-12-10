@@ -105,6 +105,9 @@ class Settings:
 
     port: int = 10000
     webhook_url: str = ""
+    # إعادة المحاولة عند تعارض getUpdates (نسختان أثناء النشر)
+    poll_conflict_retries: int = 12
+    poll_conflict_delay: int = 15
 
     # ---- مسارات مشتقة تستخدمها الطبقات الأخرى ----
     @property
@@ -174,6 +177,8 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         ),
         port=_number(env, "PORT", 10000),
         webhook_url=_text(env, "WEBHOOK_URL"),
+        poll_conflict_retries=max(1, _number(env, "POLL_CONFLICT_RETRIES", 12)),
+        poll_conflict_delay=max(1, _number(env, "POLL_CONFLICT_DELAY", 15)),
     )
 
 
