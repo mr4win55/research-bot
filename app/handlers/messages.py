@@ -33,6 +33,10 @@ class MessagesMixin(HandlerBase):
         if not self.is_allowed(update) or not update.message:
             return
         message = update.message
+        # منشورات مُعاد توجيهها من قنوات (بدون اشراف): احفظها كأرشيف
+        if self._is_forwarded(message):
+            await self._handle_forwarded(message, context)
+            return
         if message.document:
             await self._handle_doc(context, message, message.document, silent=False)
             return
@@ -52,6 +56,64 @@ class MessagesMixin(HandlerBase):
             logger.info("تم تجاهل سؤال مكرر خلال نافذة قصيرة")
             return
         await self.run_pipeline(update, context, query, force_web=force_web)
+
+    @staticmethod
+    def _is_forwarded(message: Any) -> bool:
+        """هل الرسالة مُعاد توجيهها من قناة/محادثة؟"""
+        origin = getattr(message, "forward_origin", None)
+        if origin is not None:
+            return True
+        return getattr(message, "forward_from_chat", None) is not None
+
+    async def _handle_forwarded(
+        self, message: Any, context: Any
+    ) -> None:
+        """يحفظ منشوراً مُعاد توجيهه (نص + صورة) في الأرشيف."""
+        origin = getattr(message, "forward_origin", None)
+        chat = getattr(origin, "chat", None) if origin is not None else getattr(message, "forward_from_chat", None)
+        source = getattr(chat, "title", None) or str(getattr(chat, "id", "forwarded"))
+        body = (message.text or message.caption or "").strip()
+        image_text = ""
+        image_file_id = None
+        image_mime = "image/jpeg"
+        if getattr(message, "photo", None):
+            image_file_id = message.photo[-1].file_id
+        elif getattr(message, "document", None) and (message.document.mime_type or "").startswith("image/"):
+            image_file_id = message.document.file_id
+            image_mime = message.document.mime_type or "image/jpeg"
+        if image_file_id and self.cloudflare.configured:
+            try:
+                tg_file = await context.bot.get_file(image_file_id)
+                data = await tg_file.download_as_bytearray()
+                image_text = await self.cloudflare.ocr_image(bytes(data), mime=image_mime) or ""
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("تعذر استخراج نص الصورة: %s", type(exc).__name__)
+        if image_text:
+            body = (body + "\n[نص مستخرج من الصورة: " + image_text + "]").strip()
+        if not body:
+            await self.reply(context.bot, message.chat_id, "📭 لا يوجد نص في المنشور.")
+            return
+        from app.text import BACKUP_MARK, norm as _norm
+        if BACKUP_MARK in _norm(body):
+            return
+        from datetime import timezone as _tz
+        date = ""
+        if getattr(message, "forward_date", None):
+            date = message.forward_date.astimezone(_tz.utc).strftime("%Y-%m-%d %H:%M")
+        elif getattr(message, "date", None):
+            date = message.date.astimezone(_tz.utc).strftime("%Y-%m-%d %H:%M")
+        await run_db(
+            self.archive.ingest_channel_message,
+            source,
+            getattr(message, "message_id", None),
+            date,
+            body,
+        )
+        await self.reply(
+            context.bot,
+            message.chat_id,
+            f"✅ تم حفظ منشور من «{source}». شغّل `/table` أو `/last4` لعرضه.",
+        )
 
     # ------------------------------------------------------------- القناة
     async def _handle_channel_post(
