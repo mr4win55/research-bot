@@ -1,2 +1,31 @@
+{"image": "StreakAR_8737.jpg", "expected": {"date": "2026-12-08", "home": "PSM Makassar", "away": "Persik Kediri", "pick": "O1.5", "odds": "2.152"}}
+{"image": "StreakAR_8739.jpg", "expected": {"date": "2026-12-08", "home": "PSM Makassar", "away": "Persik Kediri", "pick": "O1.5", "odds": "2.152"}}
+{"image": "StreakAR_8740.jpg", "expected": {"date": "2026-12-08", "home": "Barcelona U19", "away": "Manchester City U19", "pick": "O3.5", "odds": "1.58"}}
+{"image": "StreakAR_8742.jpg", "expected": {"date": "2026-12-08", "home": "Barcelona U19", "away": "Manchester City U19", "pick": "O3.5", "odds": "1.58"}}
+{"image": "StreakAR_8745.jpg", "expected": {"date": "2026-12-08", "home": "Viking", "away": "Feyenoord", "pick": "O1.5", "odds": "1.864"}}
+{"image": "StreakAR_8746.jpg", "expected": {"date": "2026-12-08", "home": "AEK Athens", "away": "Galatasaray", "pick": "O0.5", "odds": "1.92"}}
+{"image": "StreakAR_8747.jpg", "expected": {"date": "2026-12-08", "home": "Bayern Munich", "away": "Slavia Prague", "pick": "U4.5", "odds": "1.6"}}
+{"image": "StreakAR_8748.jpg", "expected": {"date": "2026-12-08", "home": "Roma", "away": "Sporting CP", "odds": "1.93"}}
+{"image": "StreakAR_8749.jpg", "expected": {"date": "2026-12-08", "home": "Manchester United", "away": "RB Leipzig", "pick": "O1.5", "odds": "1.864"}}
+{"image": "StreakAR_8750.jpg", "expected": {"date": "2026-12-08", "home": "Aston Villa", "away": "Paris Saint-Germain", "pick": "2", "odds": "1.97"}}
+{"image": "StreakAR_8751.jpg", "expected": {"date": "2026-12-08", "home": "Napoli", "away": "Club Brugge", "pick": "O3.5", "odds": "1.75"}}
+{"image": "StreakAR_8752.jpg", "expected": {"date": "2026-12-08", "home": "Barcelona", "away": "Manchester City", "pick": "O3.5", "odds": "1.864"}}
+{"image": "StreakAR_8762.jpg", "expected": {"date": "2026-12-08", "home": "AEK Athens", "away": "Galatasaray", "pick": "O0.5", "odds": "1.92"}}
+{"image": "StreakAR_8764.jpg", "expected": {"date": "2026-12-09", "home": "Real Betis", "away": "Como", "pick": "O2.5", "odds": "1.51"}}
+{"image": "StreakAR_8765.jpg", "expected": {"date": "2026-12-09", "home": "Arsenal", "away": "Real Madrid", "pick": "BTTS", "odds": "1.52"}}
+{"image": "StreakAR_8768.jpg", "expected": {"date": "2026-12-09", "home": "PSV Eindhoven", "away": "Atletico Madrid", "pick": "O0.5", "odds": "1.512"}}
+{"image": "StreakAR_8769.jpg", "expected": {"date": "2026-12-09", "home": "Lens", "away": "Bodo/Glimt", "pick": "O0.5", "odds": "1.512"}}
+{"image": "StreakAR_8776.jpg", "expected": {"date": "2026-12-09", "home": "Borussia Dortmund", "away": "Inter Milan", "pick": "O0.5", "odds": "1.6"}}
+{"image": "StreakAR_8778.jpg", "expected": {"date": "2026-12-09", "home": "PSV Eindhoven", "away": "Atletico Madrid", "pick": "O0.5", "odds": "1.512"}}
+{"image": "StreakAR_8780.jpg", "expected": {"date": "2026-12-09", "home": "Lens", "away": "Bodo/Glimt", "pick": "O0.5", "odds": "1.512"}}
+{"image": "StreakAR_8782.jpg", "expected": {"date": "2026-12-09", "home": "Arsenal", "away": "Real Madrid", "pick": "BTTS", "odds": "1.52"}}
+{"image": "StreakAR_8786.jpg", "expected": {"date": "2026-12-10", "home": "Al-Faisaly Harmah", "away": "Al-Khaleej", "pick": "O2.5", "odds": "1.704"}}
+{"image": "StreakAR_8789.jpg", "expected": {"date": "2026-12-10", "home": "Al-Faisaly Harmah", "away": "Al-Khaleej", "pick": "O2.5", "odds": "1.704"}}
+{"image": "StreakAR_8790.jpg", "expected": {"date": "2026-12-10", "home": "Anderlecht", "away": "TSG 1899 Hoffenheim", "odds": "1.666"}}
+{"image": "StreakAR_8792.jpg", "expected": {"date": "2026-12-10", "home": "Anderlecht", "away": "TSG 1899 Hoffenheim", "odds": "1.666"}}
+{"image": "StreakAR_8793.jpg", "expected": {"date": "2026-12-10", "home": "Hajduk Split", "away": "Nordsjaelland", "pick": "O1.5", "odds": "2.01"}}
+{"image": "StreakAR_8794.jpg", "expected": {"date": "2026-12-10", "home": "FC Salzburg", "away": "AC Sparta Prague", "pick": "O2.5", "odds": "1.536"}}
+{"image": "StreakAR_8795.jpg", "expected": {"date": "2026-12-10", "home": "Sint-Truidense", "away": "Ajax", "pick": "O2.5", "odds": "1.529"}}
+{"image": "StreakAR_8796.jpg", "expected": {"date": "2026-12-10", "home": "Bayer Leverkusen", "away": "Besiktas", "odds": "1.667"}}
 {"image": "ticket-01.png", "expected": {"date": "2026-12-06", "time": "13:00", "league": "La Liga", "home": "Osasuna", "away": "Elche", "pick": "U3.5", "odds": "1.59"}}
 {"image": "ticket-02.png", "expected": {"date": "2026-12-06", "time": "15:30", "league": "La Liga", "home": "Real Madrid", "away": "Barcelona", "pick": "1", "odds": "1.90"}}

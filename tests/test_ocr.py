@@ -199,9 +199,14 @@ def test_reference_fixtures_load() -> None:
 
     base = Path(__file__).parent / "fixtures" / "ocr"
     cases = load_reference(base / "reference.jsonl")
-    assert len(cases) == 2
+    assert len(cases) >= 29
     assert all(case.image.exists() for case in cases)
-    assert cases[0].expected["home"] == "Osasuna"
+    by_name = {case.image.name: case.expected for case in cases}
+    assert by_name["StreakAR_8737.jpg"]["home"] == "PSM Makassar"
+    assert by_name["ticket-01.png"]["home"] == "Osasuna"
+    # كل صورة مرجعية هي رهان واحد: تاريخ وفريقان وأودد على الأقل
+    for expected in by_name.values():
+        assert expected.get("home") and expected.get("away") and expected.get("odds")
 
 
 def test_client_wires_runner_with_configured_models(settings: Settings) -> None:

@@ -110,14 +110,25 @@ def _odds(value: str) -> str:
 
 
 def _time(value: Optional[str]) -> str:
-    """ينسّق الوقت إلى 24 ساعة إن أمكن."""
+    """ينسّق الوقت إلى 24 ساعة، ويحوّل ص/م (AM/PM) بشكل صحيح.
+
+    «05:15 م» تصبح 17:15 وليست 05:15، و«12:30 ص» تصبح 00:30،
+    و«12:30 م» تبقى 12:30. الفاصل يقبل النقطة أو النقطتين.
+    """
     if not value:
         return ""
     text = value.replace(".", ":").strip()
-    match = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})\s*(AM|PM|am|pm|ص|م)?", text)
     if not match:
         return ""
     hour, minute = int(match.group(1)), int(match.group(2))
+    meridiem = (match.group(3) or "").lower()
+    if meridiem in ("م", "pm"):
+        if hour < 12:
+            hour += 12
+    elif meridiem in ("ص", "am"):
+        if hour == 12:
+            hour = 0
     if hour > 23 or minute > 59:
         return ""
     return f"{hour:02d}:{minute:02d}"

@@ -16,14 +16,21 @@
     }
 
 كل الحقول في ``expected`` اختيارية: الحقل الغائب لا يُحسب في الدقة.
-أسماء الفرق تُقارن بعد التوحيد (ريال مدريد = Real Madrid)، والتوقع بعد
-توحيد الصيغة (o2,5 = O2.5).
+``expected`` الفارغ ``{}`` يعني رسالة إعلانية بلا توقع: أي تذكرة تُستخرج منها
+تُحسب خطأً إيجابياً (false positive).
+
+أرقام التقرير:
+
+* دقة كل حقل على حدة (الحقل الغائب من المرجع لا يُحسب).
+* الدقة الكلية على مستوى الحقول.
+* الدقة الكلية لكل رسالة: الرسالة صحيحة فقط إذا صحّت كل حقولها المتوقعة.
+* عدد الرسائل التي استخرج النظام منها توقعاً وهي إعلان بلا توقع.
 
 الاستخدام:
 
     python scripts/eval_extraction.py                       # العينة داخل المستودع
-    python scripts/eval_extraction.py --path data/real.jsonl
-    python scripts/eval_extraction.py --path data/real.jsonl --show-errors --json
+    python scripts/eval_extraction.py --path data/real/messages.jsonl
+    python scripts/eval_extraction.py --path data/real/messages.jsonl --show-errors --json
 
 الناتج أرقام حقيقية فقط. لا توجد دقة مفترضة ولا تقديرات.
 """
@@ -34,7 +41,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -44,6 +51,11 @@ from app.matches.accuracy import FIELDS, same_field as _same  # noqa: E402
 from app.matches.parse import parse_ticket  # noqa: E402
 
 DEFAULT_PATH = ROOT / "tests" / "fixtures" / "messages.jsonl"
+
+LABELS = {
+    "date": "التاريخ", "time": "الوقت", "league": "الدوري",
+    "home": "الفريق 1", "away": "الفريق 2", "pick": "التوقع", "odds": "الأودد",
+}
 
 
 def load_cases(path: Path) -> List[Dict[str, Any]]:
@@ -65,27 +77,34 @@ def load_cases(path: Path) -> List[Dict[str, Any]]:
 
 
 def evaluate(cases: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """يحسب الدقة لكل حقل وللحقول كلها. يعيد تفاصيل الأخطاء أيضاً."""
+    """يحسب دقة كل حقل، ودقة كل رسالة، والأخطاء الإيجابية. يعيد تفاصيل الأخطاء."""
     per_field: Dict[str, Dict[str, int]] = {name: {"ok": 0, "total": 0} for name in FIELDS}
     errors: List[Dict[str, Any]] = []
+    false_positives: List[str] = []
     generated = 0
-    expected_count = 0
+    message_ok = 0
+    message_total = 0
     for case in cases:
         expected = case.get("expected") or {}
-        expected_count += 1
+        case_id = str(case.get("id") or case.get("msg_key") or "")
         tickets = parse_ticket(
             str(case.get("raw") or ""),
             str(case.get("image") or ""),
             str(case.get("channel") or ""),
-            str(case.get("msg_key") or case.get("id") or ""),
+            case_id,
             str(case.get("posted") or ""),
         )
-        actual = {}
+        actual: Dict[str, Any] = {}
         if tickets:
             generated += 1
             actual = tickets[0].as_row()
-        elif expected:
-            actual = {name: "" for name in FIELDS}
+        if not expected:
+            # إعلان بلا توقع: أي تذكرة هنا خطأ إيجابي
+            if tickets:
+                false_positives.append(case_id)
+            continue
+        message_total += 1
+        message_ok_all = True
         for field in FIELDS:
             if field not in expected or expected[field] in ("", None):
                 continue
@@ -93,24 +112,40 @@ def evaluate(cases: List[Dict[str, Any]]) -> Dict[str, Any]:
             if _same(field, expected[field], actual.get(field, "")):
                 per_field[field]["ok"] += 1
             else:
+                message_ok_all = False
                 errors.append(
                     {
-                        "id": case.get("id") or case.get("msg_key") or "",
+                        "id": case_id,
                         "field": field,
                         "expected": expected[field],
                         "actual": actual.get(field, ""),
                     }
                 )
+        if message_ok_all and tickets:
+            message_ok += 1
+        elif not tickets:
+            errors.append({"id": case_id, "field": "ticket", "expected": "تذكرة", "actual": "لا شيء"})
     total_ok = sum(item["ok"] for item in per_field.values())
     total_all = sum(item["total"] for item in per_field.values())
     return {
-        "cases": expected_count,
+        "cases": len(cases),
+        "with_expected": message_total,
+        "without_expected": len(cases) - message_total,
         "parsed": generated,
         "fields": per_field,
         "overall": {
             "ok": total_ok,
             "total": total_all,
             "accuracy": (total_ok / total_all) if total_all else 0.0,
+        },
+        "messages": {
+            "ok": message_ok,
+            "total": message_total,
+            "accuracy": (message_ok / message_total) if message_total else 0.0,
+        },
+        "false_positives": {
+            "count": len(false_positives),
+            "ids": false_positives,
         },
         "errors": errors,
     }
@@ -122,25 +157,30 @@ def _percent(ok: int, total: int) -> str:
 
 def report(result: Dict[str, Any], title: str) -> str:
     """تقرير نصي قصير بالعربية."""
+    overall = result["overall"]
+    messages = result["messages"]
     lines = [
         f"تقييم الاستخراج — {title}",
-        f"الرسائل: {result['cases']} | أُنتجت تذكرة: {result['parsed']}",
+        f"الرسائل: {result['cases']} | فيها توقع: {result['with_expected']} | "
+        f"إعلان بلا توقع: {result['without_expected']} | أُنتجت تذكرة: {result['parsed']}",
         "",
         "الحقل      صحيح/المجموع    الدقة",
     ]
-    labels = {
-        "date": "التاريخ", "time": "الوقت", "league": "الدوري",
-        "home": "الفريق 1", "away": "الفريق 2", "pick": "التوقع", "odds": "الأودد",
-    }
     for field in FIELDS:
         item = result["fields"][field]
         lines.append(
-            f"{labels[field]:<10} {item['ok']:>3}/{item['total']:<8} {_percent(item['ok'], item['total'])}"
+            f"{LABELS[field]:<10} {item['ok']:>3}/{item['total']:<8} {_percent(item['ok'], item['total'])}"
         )
-    overall = result["overall"]
     lines.append("")
     lines.append(
-        f"الإجمالي: {overall['ok']}/{overall['total']} — {_percent(overall['ok'], overall['total'])}"
+        f"دقة الحقول كلها: {overall['ok']}/{overall['total']} — {_percent(overall['ok'], overall['total'])}"
+    )
+    lines.append(
+        f"دقة الرسائل كاملة: {messages['ok']}/{messages['total']} — "
+        f"{_percent(messages['ok'], messages['total'])}"
+    )
+    lines.append(
+        f"أخطاء إيجابية (توقع من إعلان بلا توقع): {result['false_positives']['count']}"
     )
     lines.append("")
     lines.append("هذه أرقام قياس فعلية لهذه المجموعة فقط، ليست تقديراً لدقة البوت على قنوات بن.")

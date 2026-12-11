@@ -358,3 +358,35 @@ def test_render_chunks() -> None:
     messages = render_table(rows, "تذاكر")
     assert len(messages) >= 1
     assert all(len(item) < 4000 for item in messages)
+
+
+@pytest.mark.parametrize(
+    "stamp,expected",
+    [
+        ("05:15 م", "17:15"),
+        ("05.15 م", "17:15"),
+        ("05:15م", "17:15"),
+        ("05:15 ص", "05:15"),
+        ("07:45 ص", "07:45"),
+        ("12:30 م", "12:30"),
+        ("12:30 ص", "00:30"),
+        ("12:00 م", "12:00"),
+        ("12:00 ص", "00:00"),
+        ("19:05", "19:05"),
+        ("05:15 PM", "17:15"),
+        ("05:15 am", "05:15"),
+        ("12:00 AM", "00:00"),
+        ("12:00 PM", "12:00"),
+    ],
+)
+def test_time_converts_meridiem_to_24h(stamp: str, expected: str) -> None:
+    """«05:15 م» تصبح 17:15 لا 05:15، و«12:30 ص» تصبح 00:30."""
+    image = (
+        f"06.12.2026 ({stamp})\n"
+        "ريال مدريد VS اتلتيك بيلباو\n"
+        "مجموع 1. أكثر من (1) 1.79\n"
+        "الحالة: مقبول"
+    )
+    tickets = parse_ticket("", image, "قناة", "t-1", "2026-12-06")
+    assert len(tickets) == 1
+    assert tickets[0].time == expected
