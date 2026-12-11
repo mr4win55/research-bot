@@ -235,25 +235,64 @@ def test_client_wires_runner_with_configured_models(settings: Settings) -> None:
 
 
 class _FakeResponse:
-    """رد HTTP ثابت يحاكي رفض التوكن."""
+    """رد HTTP ثابت يحاكي رفض التوكن أو رداً متدفقاً."""
 
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, text: str = "") -> None:
         self.status_code = status
+        self.text = text
+        self.payload: dict = {}
 
     def json(self) -> dict:
-        return {}
+        return self.payload
 
 
 class _FakeHTTP:
-    """بديل عميل httpx: يعيد 401 ويحصي عدد الطلبات."""
+    """بديل عميل httpx: يعيد رداً ثابتاً ويحصي عدد الطلبات."""
 
-    def __init__(self, status: int = 401) -> None:
+    def __init__(self, status: int = 401, text: str = "") -> None:
         self.status = status
+        self.text = text
         self.calls = 0
+        self.requests: List[dict] = []
 
     async def post(self, *args: object, **kwargs: object) -> _FakeResponse:
         self.calls += 1
-        return _FakeResponse(self.status)
+        self.requests.append(dict(kwargs.get("json") or {}))
+        return _FakeResponse(self.status, self.text)
+
+
+SSE_BODY = "\n".join(
+    [
+        'data: {"chunk":{"answer":"OSASUNA","caption":null}}',
+        "",
+        'data: {"chunk":{"answer":" VS ELCHE","caption":null}}',
+        "",
+        "data: [DONE]",
+    ]
+)
+
+
+def test_stream_answer_is_joined(settings: Settings, monkeypatch: object) -> None:
+    """النص يأتي من أحداث SSE لأن ``result`` يرجع فارغاً بلا stream."""
+    import app.ai.cloudflare as cf_module
+
+    local = _settings(
+        settings, cloudflare_account_id="account", cloudflare_ai_token="token"
+    )
+    state = StateManager(local)
+    fake = _FakeHTTP(200, SSE_BODY)
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        cf_module.shared_http, "get_client", lambda: fake
+    )
+    try:
+        client = CloudflareAIClient(local, state)
+        text = asyncio.run(client.ocr_with_model(MODEL_A, b"img-bytes", "image/jpeg"))
+        assert text == "OSASUNA VS ELCHE"
+        assert fake.calls == 1
+        assert fake.requests[0]["stream"] is True
+        assert fake.requests[0]["reasoning"] is False
+    finally:
+        state.close()
 
 
 def test_auth_error_stops_ocr_after_one_call(

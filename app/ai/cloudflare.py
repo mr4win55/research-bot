@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 from typing import Any, Dict, Optional
 
@@ -39,6 +40,36 @@ def _as_text(value: Any) -> str:
                 return text
         return ""
     return str(value).strip()
+
+
+def parse_stream_answer(body: str) -> str:
+    """يجمع نص ``answer`` من رد Workers AI المتدفق (SSE).
+
+    موديلات الرؤية ترجع ``result`` فارغاً في الوضع العادي، ولا يظهر النص
+    إلا في أحداث ``data:`` داخل ``chunk.answer``.
+    """
+    parts = []
+    for line in body.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[len("data:") :].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        chunk = event.get("chunk")
+        if not isinstance(chunk, dict):
+            continue
+        answer = chunk.get("answer")
+        # لا نقصّ المسافات هنا: القطع تُلصق كما هي ليبقى النص متصلاً
+        if isinstance(answer, str) and answer:
+            parts.append(answer)
+    return "".join(parts).strip()
 
 
 def extract_text(result: Dict[str, Any]) -> str:
@@ -188,6 +219,8 @@ class CloudflareAIClient:
                     "question": "Extract all text from this image exactly as written, preserving line breaks.",
                     "reasoning": False,
                     "max_tokens": 2048,
+                    # بلا stream يرجع الموديل ``result`` فارغاً؛ النص في أحداث SSE فقط
+                    "stream": True,
                 },
             )
             if response.status_code in (401, 403):
@@ -197,9 +230,14 @@ class CloudflareAIClient:
                 logger.info("CF vision %s رد %s", model, response.status_code)
                 return ""
             payload = (response.json() or {}).get("result") or {}
+            text = ""
             if isinstance(payload, dict):
-                return str(payload.get("answer") or payload.get("response") or "").strip()
-            return ""
+                text = str(
+                    payload.get("answer") or payload.get("response") or ""
+                ).strip()
+            if not text:
+                text = parse_stream_answer(getattr(response, "text", "") or "")
+            return text
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("CF vision %s failed: %s", model, type(exc).__name__)
             return ""
@@ -221,4 +259,4 @@ class CloudflareAIClient:
         return None
 
 
-__all__ = ["CloudflareAIClient", "extract_text"]
+__all__ = ["CloudflareAIClient", "extract_text", "parse_stream_answer"]
