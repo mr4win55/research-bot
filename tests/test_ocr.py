@@ -265,14 +265,16 @@ SSE_BODY = "\n".join(
     [
         'data: {"chunk":{"answer":"OSASUNA","caption":null}}',
         "",
-        'data: {"chunk":{"answer":" VS ELCHE","caption":null}}',
+        'data: {"chunk":{"answer":"OSASUNA VS ELCHE","caption":null}}',
         "",
         "data: [DONE]",
     ]
 )
 
 
-def test_stream_answer_is_joined(settings: Settings, monkeypatch: object) -> None:
+def test_stream_answer_uses_last_snapshot(
+    settings: Settings, monkeypatch: object
+) -> None:
     """النص يأتي من أحداث SSE لأن ``result`` يرجع فارغاً بلا stream."""
     import app.ai.cloudflare as cf_module
 

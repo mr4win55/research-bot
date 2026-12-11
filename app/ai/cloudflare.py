@@ -43,12 +43,13 @@ def _as_text(value: Any) -> str:
 
 
 def parse_stream_answer(body: str) -> str:
-    """يجمع نص ``answer`` من رد Workers AI المتدفق (SSE).
+    """يقرأ نص ``answer`` من رد Workers AI المتدفق (SSE).
 
     موديلات الرؤية ترجع ``result`` فارغاً في الوضع العادي، ولا يظهر النص
-    إلا في أحداث ``data:`` داخل ``chunk.answer``.
+    إلا في أحداث ``data:`` داخل ``chunk.answer``. كل حدث يحمل النص التراكمي
+    كاملاً، فنأخذ آخر نص غير فارغ بدل لصق القطع (وإلا تكرر النص).
     """
-    parts = []
+    answer_text = ""
     for line in body.splitlines():
         line = line.strip()
         if not line.startswith("data:"):
@@ -66,10 +67,9 @@ def parse_stream_answer(body: str) -> str:
         if not isinstance(chunk, dict):
             continue
         answer = chunk.get("answer")
-        # لا نقصّ المسافات هنا: القطع تُلصق كما هي ليبقى النص متصلاً
-        if isinstance(answer, str) and answer:
-            parts.append(answer)
-    return "".join(parts).strip()
+        if isinstance(answer, str) and answer.strip():
+            answer_text = answer
+    return answer_text.strip()
 
 
 def extract_text(result: Dict[str, Any]) -> str:
