@@ -117,11 +117,14 @@ class CloudflareAIClient:
         """هل أوقف Cloudflare قراءة الصور (توكن مرفوض)؟"""
         return self._vision_blocked
 
-    def _block_vision(self, status: int) -> None:
-        """يوقف محاولات OCR بعد رفض التوكن، بسطر سجل واحد واضح."""
+    def _block_vision(self, status: int, reason: str = "") -> None:
+        """يوقف محاولات OCR بعد رفض التوكن أو انتهاء الحصة، بسطر سجل واحد."""
         if self._vision_blocked:
             return
         self._vision_blocked = True
+        if reason:
+            logger.error("OCR متوقف: %s (رد %s).", reason, status)
+            return
         logger.error(
             "OCR متوقف: Cloudflare رفض التوكن (رد %s). تحقق من "
             "CLOUDFLARE_AI_TOKEN وصلاحية Workers AI.",
@@ -226,6 +229,14 @@ class CloudflareAIClient:
             body = getattr(response, "text", "") or ""
             if response.status_code in (401, 403):
                 self._block_vision(response.status_code)
+                return ""
+            if response.status_code == 429:
+                # الحصة المجانية تُستهلك على مستوى الحساب لكل يوم، فلا فائدة من
+                # تكرار الطلب لكل صورة؛ نتوقف حتى إعادة التشغيل أو تجديد الحصة.
+                self._block_vision(
+                    response.status_code,
+                    "حصة Cloudflare اليومية انتهت، تعود قراءة الصور بعد تجديدها",
+                )
                 return ""
             if response.status_code != 200:
                 logger.info(

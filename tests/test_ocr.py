@@ -334,6 +334,30 @@ def test_image_mime_from_magic_bytes() -> None:
     assert image_mime(b"unknown") == "image/jpeg"
 
 
+def test_quota_error_stops_ocr_for_the_day(
+    settings: Settings, monkeypatch: object
+) -> None:
+    """429 (انتهاء الحصة) يوقف OCR بلا تكرار الطلب لكل صورة."""
+    import app.ai.cloudflare as cf_module
+
+    local = _settings(
+        settings, cloudflare_account_id="account", cloudflare_ai_token="token"
+    )
+    state = StateManager(local)
+    fake = _FakeHTTP(429, '{"errors":[{"message":"AiError: daily allocation"}]}')
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        cf_module.shared_http, "get_client", lambda: fake
+    )
+    try:
+        client = CloudflareAIClient(local, state)
+        assert asyncio.run(client.ocr_image(b"img-bytes")) is None
+        assert client.vision_blocked is True
+        assert asyncio.run(client.ocr_image(b"other-bytes")) is None
+        assert fake.calls == 1
+    finally:
+        state.close()
+
+
 def test_auth_error_stops_ocr_after_one_call(
     settings: Settings, monkeypatch: object
 ) -> None:
