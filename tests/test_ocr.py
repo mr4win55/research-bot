@@ -232,3 +232,51 @@ def test_client_wires_runner_with_configured_models(settings: Settings) -> None:
         assert state.get_quota_summary()["cf_neurons"] == 800
     finally:
         state.close()
+
+
+class _FakeResponse:
+    """رد HTTP ثابت يحاكي رفض التوكن."""
+
+    def __init__(self, status: int) -> None:
+        self.status_code = status
+
+    def json(self) -> dict:
+        return {}
+
+
+class _FakeHTTP:
+    """بديل عميل httpx: يعيد 401 ويحصي عدد الطلبات."""
+
+    def __init__(self, status: int = 401) -> None:
+        self.status = status
+        self.calls = 0
+
+    async def post(self, *args: object, **kwargs: object) -> _FakeResponse:
+        self.calls += 1
+        return _FakeResponse(self.status)
+
+
+def test_auth_error_stops_ocr_after_one_call(
+    settings: Settings, monkeypatch: object
+) -> None:
+    """توكن مرفوض: محاولة شبكة واحدة فقط، ثم يتوقف OCR بدل حرق الحصة."""
+    import app.ai.cloudflare as cf_module
+
+    local = _settings(
+        settings, cloudflare_account_id="account", cloudflare_ai_token="token"
+    )
+    state = StateManager(local)
+    fake = _FakeHTTP(401)
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        cf_module.shared_http, "get_client", lambda: fake
+    )
+    try:
+        client = CloudflareAIClient(local, state)
+        assert asyncio.run(client.ocr_image(b"img-bytes")) is None
+        assert client.vision_blocked is True
+        assert fake.calls == 1
+        # الصورة التالية لا تُرسل أي طلب جديد
+        assert asyncio.run(client.ocr_image(b"other-bytes")) is None
+        assert fake.calls == 1
+    finally:
+        state.close()

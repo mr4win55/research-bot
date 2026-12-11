@@ -73,11 +73,29 @@ class CloudflareAIClient:
         self.account_id = settings.cloudflare_account_id
         self.token = settings.cloudflare_ai_token
         self.models = list(settings.cloudflare_models)
+        # يُضبط عند رفض التوكن (401/403) فلا نعيد المحاولة حتى إعادة التشغيل
+        self._vision_blocked = False
 
     @property
     def configured(self) -> bool:
         """هل الحساب والتوكن والموديلات مضبوطة؟"""
         return bool(self.account_id and self.token and self.models)
+
+    @property
+    def vision_blocked(self) -> bool:
+        """هل أوقف Cloudflare قراءة الصور (توكن مرفوض)؟"""
+        return self._vision_blocked
+
+    def _block_vision(self, status: int) -> None:
+        """يوقف محاولات OCR بعد رفض التوكن، بسطر سجل واحد واضح."""
+        if self._vision_blocked:
+            return
+        self._vision_blocked = True
+        logger.error(
+            "OCR متوقف: Cloudflare رفض التوكن (رد %s). تحقق من "
+            "CLOUDFLARE_AI_TOKEN وصلاحية Workers AI.",
+            status,
+        )
 
     async def complete(self, prompt: str, max_tokens: int = 1200) -> Optional[str]:
         """يستدعي موديلاً واحداً ناجحاً ويعيد نصه (أو ``None``)."""
@@ -148,7 +166,7 @@ class CloudflareAIClient:
         self, model: str, image_bytes: bytes, mime: str = "image/jpeg"
     ) -> str:
         """يستدعي نموذج رؤية واحداً ويعيد النص (أو نصاً فارغاً عند الفشل)."""
-        if not self.configured or not image_bytes or not model:
+        if self._vision_blocked or not self.configured or not image_bytes or not model:
             return ""
         b64 = base64.b64encode(image_bytes).decode("ascii")
         data_uri = f"data:{mime};base64,{b64}"
@@ -168,9 +186,13 @@ class CloudflareAIClient:
                     "task": "query",
                     "image": data_uri,
                     "question": "Extract all text from this image exactly as written, preserving line breaks.",
+                    "reasoning": False,
                     "max_tokens": 2048,
                 },
             )
+            if response.status_code in (401, 403):
+                self._block_vision(response.status_code)
+                return ""
             if response.status_code != 200:
                 logger.info("CF vision %s رد %s", model, response.status_code)
                 return ""
@@ -186,7 +208,7 @@ class CloudflareAIClient:
         self, image_bytes: bytes, mime: str = "image/jpeg"
     ) -> Optional[str]:
         """يستخرج نصاً من صورة عبر نماذج الرؤية بالترتيب (مع تبديل عند الضعف)."""
-        if not self.configured or not image_bytes:
+        if self._vision_blocked or not self.configured or not image_bytes:
             return None
         if not await self.state.acan_use_cloudflare(OCR_NEURONS):
             logger.info("تجاوز حد Cloudflare — تخطي OCR")
