@@ -68,9 +68,17 @@ async def collect(
                     try:
                         data = await client.download_media(msg, bytes)
                         if data:
-                            img_text = await cloudflare.ocr_image(data) or ""
+                            from app.matches.scrape import image_mime
+
+                            img_text = (
+                                await cloudflare.ocr_image(data, image_mime(data)) or ""
+                            )
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("OCR صورة Telethon فشل: %s", type(exc).__name__)
+                        logger.warning(
+                            "OCR صورة Telethon فشل: %s: %s",
+                            type(exc).__name__,
+                            str(exc)[:200],
+                        )
                 if img_text:
                     body = (body + "\n[نص مستخرج من الصورة: " + img_text + "]").strip()
                 if not body:
