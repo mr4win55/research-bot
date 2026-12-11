@@ -84,12 +84,23 @@ async def fetch_channel_posts(username: str, limit: int = 30) -> List[Dict[str, 
 
 
 async def pull_channels(
-    settings: "Settings", archive: Any, cloudflare: Any
+    settings: "Settings",
+    archive: Any,
+    cloudflare: Any,
+    usernames: Any = None,
 ) -> int:
-    """يجلب منشورات القنوات العامة ويحفظها (مع OCR للصور). يعيد عدد المحفوظة."""
+    """يجلب منشورات القنوات العامة ويحفظها (مع OCR للصور). يعيد عدد المحفوظة.
+
+    ``usernames`` تسمح بتمرير القائمة المدمجة (بيئة + مكتشفة). الافتراضي
+    هو ``CHANNEL_USERNAMES`` وحدها.
+    """
     from app.concurrency import run_db
 
-    usernames = getattr(settings, "channel_usernames", ()) or ()
+    if usernames is None:
+        usernames = getattr(settings, "channel_usernames", ()) or ()
+    usernames = [
+        str(name) for name in usernames if not str(name).lstrip("-").isdigit()
+    ]
     total = 0
     for username in usernames:
         posts = await fetch_channel_posts(username)

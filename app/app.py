@@ -218,6 +218,7 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
     app.add_handler(CommandHandler("reset", bot.cmd_reset))
     app.add_handler(CommandHandler("last4", bot.cmd_last4))
     app.add_handler(CommandHandler("pull", bot.cmd_pull))
+    app.add_handler(CommandHandler("channels", bot.cmd_channels))
     app.add_handler(CommandHandler("backup", bot.cmd_backup))
     app.add_handler(CommandHandler("result", bot.cmd_result))
     app.add_handler(CommandHandler("stats", bot.cmd_stats))

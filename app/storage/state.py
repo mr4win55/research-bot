@@ -14,7 +14,7 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.concurrency import run_db
 from app.config import Settings
@@ -81,6 +81,11 @@ class StateManager:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS enrich_cache (ekey TEXT PRIMARY KEY, "
                 "text TEXT NOT NULL, created_at INTEGER NOT NULL)"
+            )
+            # قنوات المصدر المكتشفة من حساب Telethon (بلا تكرار، حروف موحّدة)
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS discovered_channels ("
+                "username TEXT PRIMARY KEY COLLATE NOCASE, added_at INTEGER NOT NULL)"
             )
             self._conn.commit()
 
@@ -367,6 +372,48 @@ class StateManager:
             self._conn.execute("DELETE FROM pending_searches WHERE token=?", (token,))
             self._conn.commit()
             return row["query"] if row else None
+
+    # -------------------------------------------------- قنوات المصدر المكتشفة
+    def list_channels(self) -> List[str]:
+        """أسماء القنوات المكتشفة بالترتيب الذي أُضيفت به."""
+        with self._lock:
+            assert self._conn is not None
+            rows = self._conn.execute(
+                "SELECT username FROM discovered_channels ORDER BY added_at, rowid"
+            ).fetchall()
+            return [row["username"] for row in rows]
+
+    def add_channels(self, names: Sequence[str]) -> List[str]:
+        """يضيف أسماء جديدة فقط (بلا تكرار وبلا حساسية لحالة الحروف)."""
+        added: List[str] = []
+        now = int(_now())
+        with self._lock:
+            assert self._conn is not None
+            for name in names:
+                username = (name or "").strip().lstrip("@").strip()
+                if not username:
+                    continue
+                cursor = self._conn.execute(
+                    "INSERT OR IGNORE INTO discovered_channels (username, added_at) VALUES (?,?)",
+                    (username, now),
+                )
+                if cursor.rowcount:
+                    added.append(username)
+            self._conn.commit()
+        return added
+
+    def remove_channel(self, name: str) -> bool:
+        """يحذف قناة مكتشفة. يعيد ``True`` إن كانت موجودة."""
+        username = (name or "").strip().lstrip("@").strip()
+        if not username:
+            return False
+        with self._lock:
+            assert self._conn is not None
+            cursor = self._conn.execute(
+                "DELETE FROM discovered_channels WHERE username = ? COLLATE NOCASE", (username,)
+            )
+            self._conn.commit()
+            return bool(cursor.rowcount)
 
     # ------------------------------------------------------- أغلفة غير متزامنة
     async def acan_use_cloudflare(self, est: int) -> bool:

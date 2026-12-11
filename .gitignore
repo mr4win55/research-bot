@@ -21,3 +21,6 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+
+# نسخة قنوات المصدر المكتشفة (تُكتب وقت التشغيل)
+data/channels.json

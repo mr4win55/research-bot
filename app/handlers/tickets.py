@@ -254,6 +254,12 @@ class TicketsMixin(HandlerBase):
             and getattr(self.settings, "telegram_api_hash", "")
             and getattr(self.settings, "telegram_string_session", "")
         )
+        # القائمة مدمجة: بيئة + مكتشفة عبر /channels sync
+        from app.channels import ChannelRegistry
+
+        registry = ChannelRegistry(self.settings, self.state)
+        merged = await run_db(registry.merged)
+        usernames = [name for name in merged if not name.lstrip("-").isdigit()]
         if not (usernames or telethon_ready or getattr(self.settings, "source_channel_ids", ())):
             await self.reply(
                 context.bot, chat_id,
@@ -264,14 +270,18 @@ class TicketsMixin(HandlerBase):
         saved = 0
         try:
             from app.matches.scrape import pull_channels
-            saved += await pull_channels(self.settings, self.archive, self.cloudflare)
+            saved += await pull_channels(
+                self.settings, self.archive, self.cloudflare, usernames=usernames
+            )
         except Exception as exc:  # noqa: BLE001
             logger.exception("فشل سحب القنوات")
             await self.reply(context.bot, chat_id, f"⚠️ توقف السحب (t.me/s): {type(exc).__name__}: {exc}"[:200])
         # Telethon (قنوات خاصة/مباشرة)
         try:
             from app.collector.telethon_collector import collect as telethon_collect
-            saved += await telethon_collect(self.settings, self.archive, self.cloudflare)
+            saved += await telethon_collect(
+                self.settings, self.archive, self.cloudflare, usernames=usernames
+            )
         except Exception as exc:  # noqa: BLE001
             logger.exception("فشل Telethon")
             await self.reply(context.bot, chat_id, f"⚠️ توقف Telethon: {type(exc).__name__}: {exc}"[:200])

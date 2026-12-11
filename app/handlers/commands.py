@@ -30,6 +30,7 @@ class CommandsMixin(HandlerBase):
             "• ابدأ سؤالك بـ `بحث ويب:` أو `/web` لإجبار البحث الخارجي في الويب.\n"
             "• أرسل ملف `.db` أو `.txt` إلى قناة الأرشيف لاستيراده تلقائياً.\n"
             "• الجدول: `/table` لعرض تذاكر جديدة، `/missing` للناقص، `/fill` لإكماله بالبحث، `/export` لملف CSV.\n"
+            "• القنوات: `/channels` للعرض، `/channels sync` لاكتشاف قنواتك، `/channels export` لنسخها إلى Render.\n"
             "• الأوامر: `/status` ، `/diag` ، `/web <سؤال>`",
         )
 

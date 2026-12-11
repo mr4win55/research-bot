@@ -11,7 +11,10 @@ from typing import Any, List
 logger = logging.getLogger(__name__)
 
 
-async def collect(settings: Any, archive: Any, cloudflare: Any) -> int:
+async def collect(
+    settings: Any, archive: Any, cloudflare: Any, usernames: Any = None
+) -> int:
+    """يقرأ رسائل القنوات ويحفظها. ``usernames`` قائمة مدمجة اختيارية."""
     api_id = int(getattr(settings, "telegram_api_id", 0) or 0)
     api_hash = (getattr(settings, "telegram_api_hash", "") or "").strip()
     session = (getattr(settings, "telegram_string_session", "") or "").strip()
@@ -27,7 +30,8 @@ async def collect(settings: Any, archive: Any, cloudflare: Any) -> int:
 
     channels: List[Any] = []
     channels.extend(list(getattr(settings, "source_channel_ids", ()) or ()))
-    channels.extend(list(getattr(settings, "channel_usernames", ()) or ()))
+    names = usernames if usernames is not None else getattr(settings, "channel_usernames", ())
+    channels.extend(list(names or ()))
     # إذا لم تُحدد قنوات، اقرأ جميع القنوات (dialogs) في الحساب
     collect_all = not channels
 
