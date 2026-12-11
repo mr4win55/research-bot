@@ -21,8 +21,9 @@ from app.storage.state import StateManager
 
 logger = logging.getLogger(__name__)
 
-# تقدير ثابت لاستهلاك صورة واحدة (كما كان في النسخة السابقة)
-OCR_NEURONS = 800
+# تقدير استهلاك صورة واحدة. القياس الفعلي من Cloudflare نحو 40 neuron،
+# والتقدير القديم (800) كان يوقف OCR بعد 12 صورة من حصة الـ10,000.
+OCR_NEURONS = 50
 # أقل عدد محاولات قبل الحكم على نموذج بالضعف
 MIN_ATTEMPTS = 4
 

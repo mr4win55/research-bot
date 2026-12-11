@@ -229,7 +229,7 @@ def test_client_wires_runner_with_configured_models(settings: Settings) -> None:
         assert asyncio.run(client.ocr_image(b"img")) == "REAL MADRID VS BARCELONA"
         assert calls == [MODEL_B]
         assert state.ocr_stats()[MODEL_B]["attempts"] == 1
-        assert state.get_quota_summary()["cf_neurons"] == 800
+        assert state.get_quota_summary()["cf_neurons"] == 50
     finally:
         state.close()
 
