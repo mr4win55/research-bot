@@ -24,6 +24,19 @@ _IMG_RE2 = re.compile(r"background-image:url\('([^']+)'\)")
 _TIME_RE = re.compile(r'<time[^>]*datetime="([^"]+)"')
 
 
+def image_mime(data: bytes) -> str:
+    """يحدد نوع الصورة من بايتاتها حتى لا نرسل نوعاً خاطئاً للنموذج."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
 def _strip_tags(s: str) -> str:
     s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
     s = re.sub(r"<[^>]+>", "", s)
@@ -113,9 +126,20 @@ async def pull_channels(
                     client = shared_http.get_client()
                     resp = await client.get(img_url)
                     if resp.status_code == 200:
-                        image_text = await cloudflare.ocr_image(resp.content) or ""
+                        image_bytes = resp.content
+                        image_text = await cloudflare.ocr_image(
+                            image_bytes, image_mime(image_bytes)
+                        ) or ""
+                    else:
+                        logger.info(
+                            "تنزيل صورة %s رد %s", p.get("msg_key"), resp.status_code
+                        )
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("تعذر تنزيل/OCR صورة: %s", type(exc).__name__)
+                    logger.warning(
+                        "تعذر تنزيل/OCR صورة: %s: %s",
+                        type(exc).__name__,
+                        str(exc)[:200],
+                    )
             if image_text:
                 body = (body + "\n[نص مستخرج من الصورة: " + image_text + "]").strip()
             if not body:
@@ -136,4 +160,4 @@ async def pull_channels(
     return total
 
 
-__all__ = ["fetch_channel_posts", "pull_channels"]
+__all__ = ["fetch_channel_posts", "image_mime", "pull_channels"]

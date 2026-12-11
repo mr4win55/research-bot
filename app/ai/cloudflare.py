@@ -223,20 +223,27 @@ class CloudflareAIClient:
                     "stream": True,
                 },
             )
+            body = getattr(response, "text", "") or ""
             if response.status_code in (401, 403):
                 self._block_vision(response.status_code)
                 return ""
             if response.status_code != 200:
-                logger.info("CF vision %s رد %s", model, response.status_code)
+                logger.info(
+                    "CF vision %s رد %s: %s", model, response.status_code, body[:200]
+                )
                 return ""
-            payload = (response.json() or {}).get("result") or {}
-            text = ""
-            if isinstance(payload, dict):
-                text = str(
-                    payload.get("answer") or payload.get("response") or ""
-                ).strip()
+            # الوضع المتدفق يرجع SSE نصياً، و``response.json()`` يفشل عليه؛
+            # لذلك نقرأ SSE أولاً ثم نحاول JSON كاحتياط فقط.
+            text = parse_stream_answer(body)
             if not text:
-                text = parse_stream_answer(getattr(response, "text", "") or "")
+                try:
+                    payload = (response.json() or {}).get("result") or {}
+                except ValueError:
+                    payload = {}
+                if isinstance(payload, dict):
+                    text = str(
+                        payload.get("answer") or payload.get("response") or ""
+                    ).strip()
             return text
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("CF vision %s failed: %s", model, type(exc).__name__)

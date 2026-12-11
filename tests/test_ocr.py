@@ -237,28 +237,32 @@ def test_client_wires_runner_with_configured_models(settings: Settings) -> None:
 class _FakeResponse:
     """رد HTTP ثابت يحاكي رفض التوكن أو رداً متدفقاً."""
 
-    def __init__(self, status: int, text: str = "") -> None:
+    def __init__(self, status: int, text: str = "", json_error: bool = False) -> None:
         self.status_code = status
         self.text = text
         self.payload: dict = {}
+        self.json_error = json_error
 
     def json(self) -> dict:
+        if self.json_error:
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
         return self.payload
 
 
 class _FakeHTTP:
     """بديل عميل httpx: يعيد رداً ثابتاً ويحصي عدد الطلبات."""
 
-    def __init__(self, status: int = 401, text: str = "") -> None:
+    def __init__(self, status: int = 401, text: str = "", json_error: bool = False) -> None:
         self.status = status
         self.text = text
+        self.json_error = json_error
         self.calls = 0
         self.requests: List[dict] = []
 
     async def post(self, *args: object, **kwargs: object) -> _FakeResponse:
         self.calls += 1
         self.requests.append(dict(kwargs.get("json") or {}))
-        return _FakeResponse(self.status, self.text)
+        return _FakeResponse(self.status, self.text, self.json_error)
 
 
 SSE_BODY = "\n".join(
@@ -295,6 +299,39 @@ def test_stream_answer_uses_last_snapshot(
         assert fake.requests[0]["reasoning"] is False
     finally:
         state.close()
+
+
+def test_stream_body_is_not_parsed_as_json(
+    settings: Settings, monkeypatch: object
+) -> None:
+    """رد SSE يفشل عليه ``json()``؛ النص يجب أن يُقرأ من النص الخام مباشرة."""
+    import app.ai.cloudflare as cf_module
+
+    local = _settings(
+        settings, cloudflare_account_id="account", cloudflare_ai_token="token"
+    )
+    state = StateManager(local)
+    fake = _FakeHTTP(200, SSE_BODY, json_error=True)
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        cf_module.shared_http, "get_client", lambda: fake
+    )
+    try:
+        client = CloudflareAIClient(local, state)
+        text = asyncio.run(client.ocr_with_model(MODEL_A, b"img-bytes", "image/jpeg"))
+        assert text == "OSASUNA VS ELCHE"
+    finally:
+        state.close()
+
+
+def test_image_mime_from_magic_bytes() -> None:
+    """نوع الصورة يأتي من بايتاتها لا من افتراض JPEG."""
+    from app.matches.scrape import image_mime
+
+    assert image_mime(b"\x89PNG\r\n\x1a\nrest") == "image/png"
+    assert image_mime(b"\xff\xd8\xff\xe0rest") == "image/jpeg"
+    assert image_mime(b"GIF89a...") == "image/gif"
+    assert image_mime(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "image/webp"
+    assert image_mime(b"unknown") == "image/jpeg"
 
 
 def test_auth_error_stops_ocr_after_one_call(
