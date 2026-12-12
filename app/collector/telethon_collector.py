@@ -148,9 +148,15 @@ async def collect(
                             type(exc).__name__,
                             str(exc)[:200],
                         )
-                    if not img_text and getattr(cloudflare, "last_error", "") in (
-                        "daily_limit",
-                        "blocked",
+                    if (
+                        not img_text
+                        and cloudflare is not None
+                        and getattr(cloudflare, "configured", False)
+                        and (
+                            not vision_ready
+                            or getattr(cloudflare, "last_error", "")
+                            in ("daily_limit", "blocked")
+                        )
                     ):
                         # الحصة انتهت: نؤجل الصورة إلى الطابور بدل ضياعها
                         from app.collector.ocr_queue import enqueue

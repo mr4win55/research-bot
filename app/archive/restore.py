@@ -155,11 +155,17 @@ def _restore_zip(settings: Any, zip_path: str) -> tuple:
         "bot_state.db": settings.state_db_path,
     }
     restored = 0
+    # المجلد المؤقت يجب أن يكون على نفس قرص الهدف، وإلا فشل ``os.replace``
+    # بخطأ Invalid cross-device link (‏/tmp على قرص آخر في Render).
+    stage_dir = os.path.dirname(os.path.abspath(archive_path)) or "."
+    os.makedirs(stage_dir, exist_ok=True)
     try:
         if not zipfile.is_zipfile(zip_path):
             size = os.path.getsize(zip_path) if os.path.exists(zip_path) else 0
             return "invalid", f"الملف ليس zip صالحاً (size={size})"
-        with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as work:
+        with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory(
+            dir=stage_dir
+        ) as work:
             staged = []
             for info in zf.infolist():
                 base = os.path.basename(info.filename)
