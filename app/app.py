@@ -50,6 +50,39 @@ logger = logging.getLogger(__name__)
 _STARTED_AT = time.time()
 StatusProvider = Callable[[], Dict[str, Any]]
 
+# قائمة الأوامر التي تظهر في زر القائمة داخل تيليجرام (بعد / في المحادثة)
+BOT_COMMANDS: tuple = (
+    ("start", "بدء البوت وقائمة المساعدة"),
+    ("status", "الحصص والصور المقروءة اليوم"),
+    ("table", "جدول التذاكر الجديدة"),
+    ("last4", "آخر 4 تذاكر من الأرشيف"),
+    ("missing", "التذاكر التي ينقصها حقل"),
+    ("fill", "إكمال الدوري والبلد بالبحث"),
+    ("clean", "حذف الصفوف الخردة"),
+    ("export", "ملف CSV بكل التذاكر"),
+    ("reset", "إعادة عرض التذاكر المعروضة"),
+    ("pull", "سحب منشورات القنوات الآن"),
+    ("channels", "إدارة قنوات المصدر"),
+    ("backup", "نسخة احتياطية للقواعد"),
+    ("result", "تسجيل نتيجة مباراة"),
+    ("stats", "نسبة نجاح التوقعات"),
+    ("diag", "تشخيص قراءة الأرشيف"),
+    ("web", "بحث خارجي في الويب"),
+)
+
+
+async def publish_commands(bot: Any) -> int:
+    """يضبط قائمة الأوامر في تيليجرام. يعيد عدد الأوامر المسجّلة (0 عند الفشل)."""
+    try:
+        from telegram import BotCommand
+
+        await bot.set_my_commands([BotCommand(name, desc) for name, desc in BOT_COMMANDS])
+        logger.info("قائمة الأوامر جاهزة: %d أمر", len(BOT_COMMANDS))
+        return len(BOT_COMMANDS)
+    except Exception as exc:  # noqa: BLE001 - القائمة لا تمنع التشغيل
+        logger.warning("تعذر ضبط قائمة الأوامر: %s", type(exc).__name__)
+        return 0
+
 
 @dataclass
 class Services:
@@ -222,10 +255,15 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
                     await asyncio.sleep(max(3600, int(settings.backup_interval_hours) * 3600))
             application.bot_data["backup_task"] = asyncio.ensure_future(_backup_loop())
 
+    async def _post_init(application: Application) -> None:
+        """يضبط قائمة الأوامر ثم يشغّل مهام الخلفية."""
+        await publish_commands(application.bot)
+        await _on_startup(application)
+
     app = (
         Application.builder()
         .token(settings.telegram_bot_token)
-        .post_init(_on_startup)
+        .post_init(_post_init)
         .post_shutdown(_post_shutdown)
         .build()
     )
@@ -464,7 +502,9 @@ __all__ = [
     "build_application",
     "build_services",
     "configure_logging",
+    "BOT_COMMANDS",
     "main",
+    "publish_commands",
     "restore_before_services",
     "run_polling_resilient",
     "start_health_server",
