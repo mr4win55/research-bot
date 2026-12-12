@@ -99,6 +99,26 @@ class ArchiveReader:
                 sources.append((path, "txt"))
         return sources
 
+    def channel_message_content(
+        self, source: str, message_id: Optional[int]
+    ) -> Optional[str]:
+        """نص رسالة قناة سبق حفظها (نفس القناة والمعرّف)، أو ``None``.
+
+        يُستخدم لتخطي OCR المتكرر لصور سبق استخراج نصها.
+        """
+        if message_id is None:
+            return None
+        try:
+            with sqlite3.connect(self.db_path, timeout=30) as conn:
+                row = conn.execute(
+                    "SELECT content FROM archive_messages "
+                    "WHERE source_channel=? AND message_id=? LIMIT 1",
+                    (source, message_id),
+                ).fetchone()
+        except sqlite3.Error:
+            return None
+        return str(row[0]) if row else None
+
     # ----------------------------------------------------------------- ingest
     def ingest_channel_message(
         self, source: str, message_id: Optional[int], date: str, content: str

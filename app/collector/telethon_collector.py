@@ -1,5 +1,8 @@
 """قراءة قنوات تيليجرام مباشرة (بما فيها الخاصة) عبر Telethon userbot.
 
+يقرأ كل القنوات المشترك بها الحساب (dialogs) إضافة إلى القنوات المضبوطة في
+البيئة، ويستخرج نص الصور (OCR) من المنشورات التي فيها صورة.
+
 يتطلب: TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_STRING_SESSION.
 """
 
@@ -9,6 +12,20 @@ import logging
 from typing import Any, List
 
 logger = logging.getLogger(__name__)
+
+
+def _has_image(message: Any) -> bool:
+    """هل الرسالة صورة (photo أو ملف نوعه صورة)؟"""
+    if getattr(message, "photo", None):
+        return True
+    document = getattr(message, "document", None)
+    mime = (getattr(document, "mime_type", "") or "") if document is not None else ""
+    return mime.startswith("image/")
+
+
+def _username_of(entity: Any) -> str:
+    """اسم القناة بلا @ وبحروف صغيرة (فارغ للقنوات الخاصة)."""
+    return (getattr(entity, "username", "") or "").strip().lstrip("@").lower()
 
 
 async def collect(
@@ -28,14 +45,12 @@ async def collect(
         logger.warning("Telethon غير متاح: %s", type(exc).__name__)
         return 0
 
-    channels: List[Any] = []
-    channels.extend(list(getattr(settings, "source_channel_ids", ()) or ()))
-    names = usernames if usernames is not None else getattr(settings, "channel_usernames", ())
-    channels.extend(list(names or ()))
-    # إذا لم تُحدد قنوات، اقرأ جميع القنوات (dialogs) في الحساب
-    collect_all = not channels
-
     from app.concurrency import run_db
+
+    target_ids: List[Any] = list(getattr(settings, "source_channel_ids", ()) or ())
+    names = usernames if usernames is not None else getattr(settings, "channel_usernames", ())
+    names = [str(name) for name in (names or ())]
+    configured = {name.strip().lstrip("@").lower() for name in names if not name.lstrip("-").isdigit()}
 
     client = TelegramClient(StringSession(session), api_id, api_hash)
     total = 0
@@ -44,13 +59,31 @@ async def collect(
         if not await client.is_user_authorized():
             logger.warning("جلسة Telethon غير مخوّلة.")
             return 0
-        if collect_all:
-            try:
-                dialogs = await client.get_dialogs(limit=100)
-                channels = [d.entity for d in dialogs if (getattr(d.entity, "broadcast", False) or getattr(d.entity, "megagroup", False))][:30]
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("تعذر جلب قائمة القنوات: %s", type(exc).__name__)
-                channels = []
+
+        # 1) القنوات المشترك بها الحساب: تشمل القنوات بلا اسم (خاصة)
+        channels: List[Any] = []
+        try:
+            dialogs = await client.get_dialogs(limit=100)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("تعذر جلب قائمة القنوات: %s", type(exc).__name__)
+            dialogs = []
+        for dialog in dialogs:
+            entity = getattr(dialog, "entity", None)
+            if entity is None:
+                continue
+            if not (getattr(entity, "broadcast", False) or getattr(entity, "megagroup", False)):
+                continue
+            if _username_of(entity) and _username_of(entity) in configured:
+                continue  # ستُقرأ من القائمة المضبوطة، بلا تكرار
+            channels.append(entity)
+        # 2) القنوات المضبوطة في البيئة أو المكتشفة
+        channels.extend(target_ids)
+        channels.extend(names)
+
+        if not channels:
+            logger.info("Telethon: لا توجد قنوات للقراءة.")
+            return 0
+        logger.info("Telethon: قراءة %d قناة", len(channels))
 
         for channel in channels:
             try:
@@ -63,8 +96,22 @@ async def collect(
                 continue
             for msg in msgs:
                 body = (getattr(msg, "message", None) or "").strip()
+                msg_id = getattr(msg, "id", None)
+                has_image = _has_image(msg)
+                # لا نعيد OCR لصورة سبق استخراج نصها (توفيراً للحصة)
+                if msg_id is not None:
+                    try:
+                        existing = await run_db(
+                            archive.channel_message_content, source, msg_id
+                        )
+                    except Exception:  # noqa: BLE001
+                        existing = None
+                    if existing is not None and (
+                        not has_image or "[نص مستخرج من الصورة" in existing
+                    ):
+                        continue
                 img_text = ""
-                if getattr(msg, "photo", None) and cloudflare is not None and getattr(cloudflare, "configured", False):
+                if has_image and cloudflare is not None and getattr(cloudflare, "configured", False):
                     try:
                         data = await client.download_media(msg, bytes)
                         if data:
@@ -88,7 +135,7 @@ async def collect(
                     posted = msg.date.strftime("%Y-%m-%d %H:%M")
                 try:
                     ok = await run_db(
-                        archive.ingest_channel_message, title, getattr(msg, "id", None), posted, body
+                        archive.ingest_channel_message, title, msg_id, posted, body
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("حفظ رسالة Telethon فشل: %s", type(exc).__name__)
