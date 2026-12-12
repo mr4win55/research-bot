@@ -114,6 +114,8 @@ async def _from_telegram(
     except ValueError:
         return ""
     channel = ref.get("channel")
+    if isinstance(channel, str) and channel.lstrip("-").isdigit():
+        channel = int(channel)
     message_id = int(ref.get("message") or 0)
     if not channel or not message_id:
         return ""

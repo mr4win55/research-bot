@@ -201,6 +201,7 @@ def test_images_are_queued_when_quota_is_gone(
     key, source, ref = cloudflare.state.queued[0]
     assert key == "tg:100:1"
     assert source == "tg"
+    assert '"channel": 100' in ref
     assert '"message": 1' in ref
 
 

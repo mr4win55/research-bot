@@ -32,11 +32,14 @@ def _queue_ref(entity: Any, source: str, msg_id: Any) -> str:
     """مرجع صورة مُؤجّلة: اسم القناة إن وُجد وإلا معرّفها، مع معرّف الرسالة."""
     import json
 
+    username = _username_of(entity)
+    # القناة الخاصة بلا اسم: نحفظ معرّفها رقماً، لأن Telethon يرفض
+    # سلسلة أرقام في get_entity (يفسّرها كرقم هاتف).
+    channel: Any = username or (
+        int(source) if str(source).lstrip("-").isdigit() else str(source)
+    )
     return json.dumps(
-        {
-            "channel": _username_of(entity) or str(source),
-            "message": int(msg_id) if msg_id is not None else 0,
-        },
+        {"channel": channel, "message": int(msg_id) if msg_id is not None else 0},
         ensure_ascii=False,
     )
 
