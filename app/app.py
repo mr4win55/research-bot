@@ -229,7 +229,10 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
                             logger.info("قراءة صور مؤجلة: %d", done)
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("فشل قراءة الصور المؤجلة: %s", type(exc).__name__)
-                    if getattr(services.cloudflare, "vision_blocked", False):
+                    local_ready = getattr(
+                        getattr(services.cloudflare, "local_ocr", None), "available", False
+                    )
+                    if getattr(services.cloudflare, "vision_blocked", False) and not local_ready:
                         await send_note(
                             application.bot,
                             settings,
@@ -420,11 +423,20 @@ def status_provider(settings: Settings, restore_note: str = "") -> StatusProvide
     matches_path = os.path.join(os.path.dirname(settings.state_db_path) or ".", "matches.db")
 
     def snapshot() -> Dict[str, Any]:
+        """حالة الملفات + وضع OCR الحالي (بلا استيراد ثقيل)."""
+        try:
+            from app.ai.paddle_ocr import memory_headroom_mb
+
+            headroom = memory_headroom_mb()
+        except Exception:  # noqa: BLE001 - الصحة لا تفشل
+            headroom = None
         return {
             "matches_db": os.path.exists(matches_path),
             "archive_db": os.path.exists(settings.archive_db_path),
             "boot_restore": restore_note,
             "backup_on_shutdown": settings.backup_on_shutdown,
+            "ocr_engine": settings.ocr_engine,
+            "mem_headroom_mb": headroom,
         }
 
     return snapshot

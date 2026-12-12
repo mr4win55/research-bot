@@ -65,6 +65,7 @@ class FakeCloudflare:
     """OCR وهمي يسجّل عدد الصور ويعدّها."""
 
     configured = True
+    ocr_ready = True
 
     def __init__(self, text: str = "TICKET TEXT", last_error: str = "") -> None:
         self.calls = 0
@@ -216,6 +217,7 @@ def test_blocked_vision_still_queues_images(
     archive = FakeArchive()
     cloudflare = FakeCloudflare(text="")
     cloudflare.vision_blocked = True  # type: ignore[attr-defined]
+    cloudflare.ocr_ready = False  # type: ignore[attr-defined]
     _install_fake_telethon(monkeypatch, FakeClient([private], messages))
     local = settings.replace(
         telegram_api_id=1,

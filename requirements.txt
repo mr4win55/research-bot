@@ -2,3 +2,8 @@
 python-telegram-bot==22.8
 telethon==1.36.0
 httpx==0.28.1
+# OCR محلي بلا حصة: PaddleOCR (PP-OCRv5) بنماذج ONNX
+rapidocr==3.10.1
+onnxruntime==1.32.0
+python-bidi==0.6.12
+opencv-python-headless==5.1.0.95

@@ -142,6 +142,12 @@ class Settings:
     ocr_daily_limit: int = 200
     # نسبة فشل تُنزل النموذج إلى آخر الترتيب (بعد 4 محاولات على الأقل)
     ocr_failure_threshold: float = 0.5
+    # ترتيب قراءة الصور: auto = PaddleOCR محلياً ثم نماذج الرؤية عند الفراغ
+    ocr_engine: str = "auto"
+    ocr_paddle_lang: str = "arabic"
+    ocr_paddle_threads: int = 1
+    # أقل ذاكرة حرة (MB) قبل تحميل محرك OCR المحلي
+    ocr_memory_min_mb: int = 450
     # إثراء JSON الصارم: حد يومي، عمر كاش، وعدد إعادات المحاولة
     enrich_daily_limit: int = 60
     enrich_cache_ttl: int = 6 * 3600
@@ -248,6 +254,10 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         cloudflare_vision_models=_items(env, "CLOUDFLARE_VISION_MODELS", ""),
         ocr_daily_limit=max(0, _number(env, "OCR_DAILY_LIMIT", 200)),
         ocr_failure_threshold=_ratio(env, "OCR_FAILURE_THRESHOLD", 0.5),
+        ocr_engine=(_text(env, "OCR_ENGINE", "auto").lower() or "auto"),
+        ocr_paddle_lang=_text(env, "OCR_PADDLE_LANG", "arabic") or "arabic",
+        ocr_paddle_threads=max(1, _number(env, "OCR_PADDLE_THREADS", 1)),
+        ocr_memory_min_mb=max(0, _number(env, "OCR_MEMORY_MIN_MB", 450)),
         enrich_daily_limit=max(0, _number(env, "ENRICH_DAILY_LIMIT", 60)),
         enrich_cache_ttl=max(0, _number(env, "ENRICH_CACHE_TTL", 6 * 3600)),
         enrich_retries=max(0, _number(env, "ENRICH_RETRIES", 1)),

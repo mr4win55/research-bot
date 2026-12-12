@@ -17,6 +17,7 @@ import httpx
 
 from app.ai import http as shared_http
 from app.ai.ocr import OCR_NEURONS, OCRRunner
+from app.ai.paddle_ocr import PaddleOCRReader
 from app.ai.prompts import EXECUTIVE_ANALYST_SYSTEM_PROMPT, analysis_prompt, formatting_prompt
 from app.config import Settings
 from app.storage.state import StateManager
@@ -108,6 +109,8 @@ class CloudflareAIClient:
         self._vision_blocked = False
         # سبب آخر فشل لقراءة الصورة: daily_limit أو blocked أو failed
         self._last_error = ""
+        # محرك OCR محلي (PaddleOCR) بلا حصة؛ يُجرَّب قبل نماذج الرؤية
+        self.local_ocr = PaddleOCRReader(settings)
 
     @property
     def configured(self) -> bool:
@@ -118,6 +121,13 @@ class CloudflareAIClient:
     def vision_blocked(self) -> bool:
         """هل أوقف Cloudflare قراءة الصور (توكن مرفوض أو حصة منتهية)؟"""
         return self._vision_blocked
+
+    @property
+    def ocr_ready(self) -> bool:
+        """هل توجد وسيلة لقراءة صورة الآن (محلياً أو بنماذج الرؤية)؟"""
+        if getattr(self.settings, "ocr_engine", "auto") != "vision" and self.local_ocr.available:
+            return True
+        return self.configured and not self._vision_blocked
 
     @property
     def last_error(self) -> str:
@@ -286,7 +296,27 @@ class CloudflareAIClient:
                 logger.info("OCR من الذاكرة: %s", key[:90])
                 self._last_error = ""
                 return cached
-        if self._vision_blocked or not self.configured or not image_bytes:
+        if not image_bytes:
+            self._last_error = self._last_error or "blocked"
+            return None
+        # 1) محرك محلي: لا شبكة ولا حصة ولا ذهاب للصورة إلى أي نموذج
+        engine = str(getattr(self.settings, "ocr_engine", "auto") or "auto")
+        if engine != "vision":
+            local = await self.local_ocr.aread(image_bytes)
+            if local:
+                if key:
+                    try:
+                        await self.state.asave_ocr_text(key, local)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("تعذر حفظ نص OCR: %s", type(exc).__name__)
+                self._last_error = ""
+                return local
+        if engine == "paddle":
+            # طُلب المحلي وحده: لا ننفق حصة نماذج الرؤية
+            self._last_error = "failed"
+            return None
+        # 2) نماذج الرؤية كاحتياط (نص الصورة فارغ أو المحرك غير متاح)
+        if self._vision_blocked or not self.configured:
             self._last_error = self._last_error or "blocked"
             return None
         if not await self.state.acan_use_cloudflare(OCR_NEURONS):

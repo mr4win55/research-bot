@@ -127,13 +127,12 @@ async def collect(
                     ):
                         continue
                 img_text = ""
-                vision_ready = (
-                    cloudflare is not None
-                    and getattr(cloudflare, "configured", False)
-                    and not getattr(cloudflare, "vision_blocked", False)
+                # محرك محلي (PaddleOCR) أو نماذج الرؤية — أيهما متاح
+                ocr_ready = cloudflare is not None and bool(
+                    getattr(cloudflare, "ocr_ready", False)
                 )
                 image_key = f"tg:{source}:{msg_id}"
-                if has_image and vision_ready:
+                if has_image and ocr_ready:
                     try:
                         data = await client.download_media(msg, bytes)
                         if data:
@@ -157,7 +156,7 @@ async def collect(
                     and cloudflare is not None
                     and getattr(cloudflare, "configured", False)
                     and (
-                        not vision_ready
+                        not ocr_ready
                         or getattr(cloudflare, "last_error", "")
                         in ("daily_limit", "blocked")
                     )
