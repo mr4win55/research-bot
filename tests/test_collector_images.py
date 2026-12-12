@@ -202,3 +202,29 @@ def test_images_are_queued_when_quota_is_gone(
     assert key == "tg:100:1"
     assert source == "tg"
     assert '"message": 1' in ref
+
+
+def test_blocked_vision_still_queues_images(
+    settings: Settings, monkeypatch: Any
+) -> None:
+    """OCR متوقف من أول صورة: بقية الصور تُؤجل بلا تنزيل ولا طلب."""
+    private = SimpleNamespace(
+        id=100, title="Private", username="", broadcast=True, megagroup=False
+    )
+    messages = {100: [FakeMessage(1, "", photo=True), FakeMessage(2, "", photo=True)]}
+    archive = FakeArchive()
+    cloudflare = FakeCloudflare(text="")
+    cloudflare.vision_blocked = True  # type: ignore[attr-defined]
+    _install_fake_telethon(monkeypatch, FakeClient([private], messages))
+    local = settings.replace(
+        telegram_api_id=1,
+        telegram_api_hash="hash",
+        telegram_string_session="session",
+        channel_usernames=(),
+        source_channel_ids=(),
+    )
+
+    asyncio.run(collect(local, archive, cloudflare, usernames=[]))
+
+    assert cloudflare.calls == 0
+    assert [row[0] for row in cloudflare.state.queued] == ["tg:100:1", "tg:100:2"]

@@ -148,25 +148,26 @@ async def collect(
                             type(exc).__name__,
                             str(exc)[:200],
                         )
-                    if (
-                        not img_text
-                        and cloudflare is not None
-                        and getattr(cloudflare, "configured", False)
-                        and (
-                            not vision_ready
-                            or getattr(cloudflare, "last_error", "")
-                            in ("daily_limit", "blocked")
-                        )
-                    ):
-                        # الحصة انتهت: نؤجل الصورة إلى الطابور بدل ضياعها
-                        from app.collector.ocr_queue import enqueue
+                if (
+                    has_image
+                    and not img_text
+                    and cloudflare is not None
+                    and getattr(cloudflare, "configured", False)
+                    and (
+                        not vision_ready
+                        or getattr(cloudflare, "last_error", "")
+                        in ("daily_limit", "blocked")
+                    )
+                ):
+                    # الحصة انتهت: نؤجل الصورة إلى الطابور بدل ضياعها
+                    from app.collector.ocr_queue import enqueue
 
-                        await enqueue(
-                            getattr(cloudflare, "state", None),
-                            image_key,
-                            "tg",
-                            _queue_ref(entity, source, msg_id),
-                        )
+                    await enqueue(
+                        getattr(cloudflare, "state", None),
+                        image_key,
+                        "tg",
+                        _queue_ref(entity, source, msg_id),
+                    )
                 if img_text:
                     body = (body + "\n[نص مستخرج من الصورة: " + img_text + "]").strip()
                 if not body:
