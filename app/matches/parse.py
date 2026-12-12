@@ -41,9 +41,11 @@ _LEAGUE = re.compile(
     re.I,
 )
 _LETTER = r"A-Za-zÀ-ÿ\u0600-\u06FF"
+# الأرقام مسموحة في أسماء الفرق (U19، 1899)، والفصل بمسافة نفس السطر فقط
+# حتى لا يُختار فريق من سطر آخر عند وجود VS في سطر وحده.
 _VS = re.compile(
-    rf"([{_LETTER}][{_LETTER} .'’\-]{{1,34}}?)\s+(?:VS|vs|Vs|ضد)\s+"
-    rf"([{_LETTER}][{_LETTER} .'’\-]{{1,34}})"
+    rf"([{_LETTER}0-9][{_LETTER}0-9 .'’\-]{{1,34}}?)[ \t]+(?:VS|vs|Vs|ضد)[ \t]+"
+    rf"([{_LETTER}0-9][{_LETTER}0-9 .'’\-]{{1,34}})"
 )
 _SCORE_LINE = re.compile(
     rf"^\s*([{_LETTER}][{_LETTER} .'’\-]{{1,34}}?)\s+"
@@ -60,6 +62,17 @@ _MARKET_LINE = re.compile(
     re.I,
 )
 _SCORE_TAIL = re.compile(r"\s*\(?\d{1,2}\s*[:：]\s*\d{1,2}\)?\s*$")
+# سطر يحمل "VS" وحده بين اسمي الفريقين (OCR يفصل الأعمدة)
+_VS_ALONE = re.compile(r"^\s*(?:VS|vs|Vs|ضد)\s*$")
+# سطر نتيجة في آخره اسم الفريق الأول فقط، والثاني في السطر التالي
+_SCORE_HEAD = re.compile(
+    rf"^\s*([{_LETTER}][{_LETTER} .'’\-]{{1,34}}?)\s+\d{{1,2}}\s*[:：]\s*\d{{1,2}}\s*$"
+)
+# سطور ليست أسماء فرق: أودد، رهان، حالة، وقت
+_NOT_TEAM = re.compile(
+    r"^\s*(?:Odds?|Cotes?|Bet|Stake|Potential|Returns?|Status|time elapsed|الفرص|الرهان)",
+    re.I,
+)
 
 # عبارات الإعلان التي تُحذف قبل الاستخراج
 _AD_PHRASES = (
@@ -160,7 +173,7 @@ def _parse_market(line: str) -> Tuple[str, str, str]:
     text = _clean(line)
     lowered = text.lower()
     odds = ""
-    numbers = _DECIMAL.findall(text)
+    numbers = _odds_numbers(text)
     if numbers:
         odds = _odds(numbers[-1])
 
@@ -227,6 +240,72 @@ def _parse_market(line: str) -> Tuple[str, str, str]:
     return market, pick, odds
 
 
+def _odds_numbers(text: str) -> List[str]:
+    """أرقام الأودد في سطر: نتجاهل ما بين قوسين لأنه خط السوق (Over 2.5) لا أودد."""
+    return _DECIMAL.findall(re.sub(r"\([^)]*\)", " ", text or ""))
+
+
+def _is_team_line(line: str) -> bool:
+    """هل يصلح السطر اسماً لفريق (لا تاريخ ولا سوق ولا أودد)؟"""
+    clean = line.strip()
+    if not clean or len(clean) > 45:
+        return False
+    if _is_ad(clean) or _VS_ALONE.match(clean) or _find_date(clean):
+        return False
+    if _MARKET_LINE.search(clean) or _NOT_TEAM.match(clean):
+        return False
+    if "$" in clean or ":" in clean or "：" in clean:
+        return False
+    return bool(re.search(rf"[{_LETTER}]", clean))
+
+
+def _team_block(lines: Sequence[str], index: int, step: int) -> str:
+    """يجمع اسم فريق من سطر أو سطرين متجاورين (اسم مقطوع عبر سطرين)."""
+    parts: List[str] = []
+    cursor = index + step
+    while 0 <= cursor < len(lines) and len(parts) < 3:
+        line = lines[cursor]
+        if not line.strip():
+            if parts:
+                break
+            cursor += step
+            continue
+        if not _is_team_line(line):
+            break
+        parts.append(_clean(line))
+        cursor += step
+    if step < 0:
+        parts.reverse()
+    return " ".join(parts).strip(" .-")
+
+
+def _teams_around_vs_line(text: str) -> Tuple[str, str]:
+    """يستخرج الفريقين عندما يكون ``VS`` في سطر وحده."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if not _VS_ALONE.match(line):
+            continue
+        home = _team_block(lines, index, -1)
+        away = _team_block(lines, index, 1)
+        if home and away:
+            return home, away
+    return "", ""
+
+
+def _teams_from_score_split(text: str) -> Tuple[str, str]:
+    """يستخرج الفريقين عندما تكون النتيجة في سطر والاسم الثاني في التالي."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        head = _SCORE_HEAD.match(line)
+        if not head:
+            continue
+        home = _clean(head.group(1)).strip(" .-")
+        away = _team_block(lines, index, 1)
+        if home and away:
+            return home, away
+    return "", ""
+
+
 def _teams_from_text(text: str) -> Tuple[str, str]:
     """يستخرج الفريقين من نص يحتوي ``VS`` أو سطر نتيجة."""
     match = _VS.search(text)
@@ -245,6 +324,9 @@ def _teams_from_text(text: str) -> Tuple[str, str]:
             away = away.split(home)[0].strip(" .-")
         if home and away and not _is_ad(home):
             return home, away
+    home, away = _teams_around_vs_line(text)
+    if home and away:
+        return home, away
     best: Tuple[int, int, str, str] = (-1, -1, "", "")
     for line in text.splitlines():
         score = _SCORE_LINE.match(line.strip())
@@ -257,7 +339,9 @@ def _teams_from_text(text: str) -> Tuple[str, str]:
         # الأفضل هو السطر الذي يقع قبل سطر السوق
         if score.start() > best[0]:
             best = (score.start(), score.end(), home, away)
-    return best[2], best[3]
+    if best[2]:
+        return best[2], best[3]
+    return _teams_from_score_split(text)
 
 
 _LEAGUE_COUNTRY = {
@@ -372,11 +456,23 @@ def _ticket_from_segment(
         explicit = _ODDS_EXPLICIT.search(segment)
         if explicit:
             odds = _odds(explicit.group(1))
+    if not odds and before:
+        # الأودد غالباً في أعلى الصورة (سطر Odds) قبل سطر التاريخ
+        explicit = _ODDS_EXPLICIT.search(before)
+        if explicit:
+            odds = _odds(explicit.group(1))
+        else:
+            for line in before.splitlines():
+                if re.search(r"Odds?|Cotes?|الفرص", line, re.I):
+                    numbers = _odds_numbers(line)
+                    if numbers:
+                        odds = _odds(numbers[-1])
+                        break
     if not odds:
         # سطر السوق قد يحمل الأودد في نهايته
         for line in segment.splitlines():
             if _MARKET_LINE.search(line):
-                numbers = _DECIMAL.findall(line)
+                numbers = _odds_numbers(line)
                 if numbers:
                     odds = _odds(numbers[-1])
                     break
@@ -395,6 +491,11 @@ def _ticket_from_segment(
 
     home_en, home_known = canonical_team(home)
     away_en, away_known = canonical_team(away)
+    # قراءة OCR قد تشوّه اسم فريق معروف؛ إن أدّى التصحيح إلى نفس الفريق
+    # للطرفين نُبقي النص المقروء كما هو بدل تذكرة خاطئة.
+    if home_en and home_en == away_en and _clean(home) != _clean(away):
+        home_en, away_en = _clean(home), _clean(away)
+        home_known = away_known = False
     if (not country or not league) and home_en and away_en:
         inf_country, inf_league = infer_country_league(home_en, away_en)
         if not country and inf_country:
@@ -481,7 +582,8 @@ def parse_ticket(raw: str, image: str, channel: str, msg_key: str, posted: str =
         for index, start in enumerate(starts):
             end = starts[index + 1] if index + 1 < len(starts) else len(body)
             segment = body[start:end]
-            before = body[max(0, start - 90) : start]
+            # التذكرة الأولى: كل ما قبلها جزء منها (سطر Odds أعلى الصورة)
+            before = body[:start] if index == 0 else body[max(0, start - 90) : start]
             ticket = _ticket_from_segment(
                 segment, before, caption, channel, f"{msg_key}:{index}", fallback_date
             )

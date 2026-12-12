@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from difflib import SequenceMatcher
 from typing import Optional, Tuple
 
 from app.matches import aliases as alias_table
@@ -321,6 +322,37 @@ def _build_index() -> None:
                 _ALIAS_INDEX[key] = canonical
 
 
+def _fuzzy_lookup(key: str) -> Optional[str]:
+    """يقترح أقرب اسم فريق معروف لقراءة OCR مشوّهة، بحذر شديد.
+
+    يقبل فقط: حروف لاتينية، 3 كلمات أو أقل، فروق حرف واحد في الطول، نفس
+    الحرف الأول، تشابه 0.80 أو أكثر، وأفضل مرشح بفارق واضح عن الثاني.
+    هذا يصلح «OSRISUNA» ← «Osasuna» ويرفض دمج فرق مختلفة.
+    """
+    if len(key) < 6 or not re.fullmatch(r"[a-z ]+", key):
+        return None
+    words = key.split()
+    if not 1 <= len(words) <= 3:
+        return None
+    best: dict = {}
+    for candidate, canonical in _ALIAS_INDEX.items():
+        if candidate == key or candidate[:1] != key[:1]:
+            continue
+        if len(candidate.split()) != len(words) or abs(len(candidate) - len(key)) > 1:
+            continue
+        ratio = SequenceMatcher(None, key, candidate).ratio()
+        if ratio > best.get(canonical, 0.0):
+            best[canonical] = ratio
+    if not best:
+        return None
+    ranked = sorted(best.items(), key=lambda item: item[1], reverse=True)
+    top_name, top_ratio = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else 0.0
+    if top_ratio >= 0.80 and top_ratio - second >= 0.03:
+        return top_name
+    return None
+
+
 def canonical_team(name: str) -> Tuple[str, bool]:
     """يعيد ``(الاسم الإنجليزي، هل هو معروف في القاموس)``.
 
@@ -341,6 +373,11 @@ def canonical_team(name: str) -> Tuple[str, bool]:
     for suffix in (" united", " city", " fc", " cf", " club"):
         if key.endswith(suffix) and key[: -len(suffix)] in _ALIAS_INDEX:
             return _ALIAS_INDEX[key[: -len(suffix)]], True
+    # قراءة OCR مشوّهة لاسم معروف (OSRISUNA ← Osasuna)
+    for candidate in (key, key[: -3] if key.endswith(" cf") else ""):
+        fuzzy = _fuzzy_lookup(candidate)
+        if fuzzy:
+            return fuzzy, True
     # حروف لاتينية: نعيد صيغة مرتبة بأحرف كبيرة
     if re.search(r"[A-Za-z]", name or ""):
         return _SPACES.sub(" ", (name or "").strip()), False
