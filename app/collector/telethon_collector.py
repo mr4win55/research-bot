@@ -111,7 +111,12 @@ async def collect(
                     ):
                         continue
                 img_text = ""
-                if has_image and cloudflare is not None and getattr(cloudflare, "configured", False):
+                vision_ready = (
+                    cloudflare is not None
+                    and getattr(cloudflare, "configured", False)
+                    and not getattr(cloudflare, "vision_blocked", False)
+                )
+                if has_image and vision_ready:
                     try:
                         data = await client.download_media(msg, bytes)
                         if data:
