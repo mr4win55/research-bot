@@ -93,6 +93,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--models", default="", help="نماذج مفصولة بفواصل (افتراضي: ترتيب الإعدادات)")
     parser.add_argument("--limit", type=int, default=0, help="أقصى عدد صور (0 = الكل)")
     parser.add_argument("--json", action="store_true", help="اطبع النتيجة JSON")
+    parser.add_argument("--save", default="", help="احفظ النتيجة JSON في هذا المسار")
     args = parser.parse_args(argv)
 
     images_dir = Path(args.images)
@@ -118,6 +119,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     results = asyncio.run(evaluate(models, images_dir, ref, args.limit))
+    if args.save:
+        Path(args.save).write_text(
+            json.dumps(as_dict(results), ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"حُفظت النتيجة في {args.save}")
+    if results and all(item.cases and item.empty == item.cases for item in results):
+        print(
+            "كل الصور رجعت فارغة: الحصة منتهية أو التوكن مرفوض. لا أرقام دقة.",
+            file=sys.stderr,
+        )
+        return 3
     if args.json:
         print(json.dumps(as_dict(results), ensure_ascii=False, indent=2))
     else:

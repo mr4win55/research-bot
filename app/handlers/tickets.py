@@ -33,6 +33,7 @@ BACKUP_WORDS = ("backup", "نسخ", "نسخة")
 RESET_WORDS = ("اعادة", "إعادة", "reset")
 RESULT_WORDS = ("result", "نتيجة", "نتائج")
 STATS_WORDS = ("stats", "احصائيات", "إحصائيات")
+CLEAN_WORDS = ("clean", "تنظيف", "نظف")
 
 _DATE_ARG = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _SHORT_ARG = re.compile(r"^(\d{1,2})[-/](\d{1,2})$")
@@ -307,6 +308,21 @@ class TicketsMixin(HandlerBase):
             note = f"⚠️ توقف: {type(exc).__name__}: {exc}"[:200]
         await self.reply(context.bot, chat_id, note)
 
+    async def cmd_clean(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """/clean — يحذف الصفوف الخردة (فريق وهمي أو صف ناقص بلا فريق/توقع)."""
+        if not self.is_allowed(update):
+            return
+        chat_id = update.effective_chat.id
+        await self.typing(context.bot, chat_id)
+        removed = await run_db(self.tickets.store.delete_junk)
+        await self.reply(
+            context.bot,
+            chat_id,
+            f"🧹 **تنظيف التذاكر**\n"
+            f"• حُذف: {removed} صف خردة\n"
+            "الباقي في `/table all`. استخدم `/fill` لإكمال الناقص.",
+        )
+
     async def cmd_result(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """/result — يسجّل نتيجة مباراة ويسوّي التوقعات (للمشرف)."""
         if not self.is_allowed(update):
@@ -391,10 +407,18 @@ class TicketsMixin(HandlerBase):
             [
                 SEP,
                 f"📈 الإجمالي: {total} توقع | {settled} محسومة | {wins} صحيحة | {overall}",
-                f"⏳ توقعات بلا نتيجة: {counts['unknown']} (تبقى «غير معروف» ولا تُحسب)."
-                "\nسجّل النتيجة بـ`/result`.",
+                f"⏳ توقعات بلا نتيجة: {counts['unknown']} (تبقى «غير معروف» ولا تُحسب).",
             ]
         )
+        pending = await run_db(self.match_store.pending_results, 5)
+        if pending:
+            lines.append("📝 **مباريات مضت بلا نتيجة — سجّلها بـ `/result`:**")
+            for row in pending:
+                lines.append(
+                    f"• {row['date']} — {esc(row['home'])} × {esc(row['away'])}"
+                )
+        else:
+            lines.append("✅ كل المباريات الماضية لها نتيجة مسجّلة.")
         await self.reply(context.bot, chat_id, "\n".join(lines))
 
     async def try_ticket_command(
@@ -443,6 +467,9 @@ class TicketsMixin(HandlerBase):
             return True
         if name in STATS_WORDS:
             await self.cmd_stats(update, context)
+            return True
+        if name in CLEAN_WORDS:
+            await self.cmd_clean(update, context)
             return True
         return False
 

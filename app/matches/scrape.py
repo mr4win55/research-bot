@@ -121,6 +121,7 @@ async def pull_channels(
             body = (p.get("raw") or "").strip()
             img_url = (p.get("image") or "").strip()
             image_text = ""
+            image_key = f"url:{img_url}" if img_url else ""
             if img_url and cloudflare is not None and getattr(cloudflare, "configured", False):
                 try:
                     client = shared_http.get_client()
@@ -128,7 +129,7 @@ async def pull_channels(
                     if resp.status_code == 200:
                         image_bytes = resp.content
                         image_text = await cloudflare.ocr_image(
-                            image_bytes, image_mime(image_bytes)
+                            image_bytes, image_mime(image_bytes), key=image_key
                         ) or ""
                     else:
                         logger.info(
@@ -139,6 +140,15 @@ async def pull_channels(
                         "تعذر تنزيل/OCR صورة: %s: %s",
                         type(exc).__name__,
                         str(exc)[:200],
+                    )
+                if not image_text and getattr(cloudflare, "last_error", "") in (
+                    "daily_limit",
+                    "blocked",
+                ):
+                    from app.collector.ocr_queue import enqueue
+
+                    await enqueue(
+                        getattr(cloudflare, "state", None), image_key, "url", img_url
                     )
             if image_text:
                 body = (body + "\n[نص مستخرج من الصورة: " + image_text + "]").strip()

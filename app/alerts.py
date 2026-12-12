@@ -112,6 +112,28 @@ def build_alert(exc: BaseException, where: str = "") -> Tuple[str, str]:
     return fingerprint, text
 
 
+async def send_note(
+    bot: Any, settings: Any, text: str, fingerprint: str = "note"
+) -> bool:
+    """يرسل رسالة تنبيه قصيرة (بلا أسرار) مع منع التكرار. لا يرفع استثناءً."""
+    try:
+        target = alert_target(settings)
+        if target is None or bot is None or not text:
+            return False
+        gate = configure(
+            int(getattr(settings, "alert_min_seconds", 300)),
+            int(getattr(settings, "alert_dedupe_seconds", 3600)),
+        )
+        if not gate.allow(fingerprint):
+            logger.info("تنبيه مكبوت: %s", fingerprint)
+            return False
+        await bot.send_message(chat_id=target, text=text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - التنبيه لا يُسقط البوت
+        logger.warning("تعذر إرسال التنبيه: %s", type(exc).__name__)
+        return False
+
+
 async def send_alert(bot: Any, settings: Any, exc: BaseException, where: str = "") -> bool:
     """يرسل تنبيهاً واحداً إن سُمح. لا يرفع استثناءً أبداً."""
     try:
@@ -142,4 +164,5 @@ __all__ = [
     "error_location",
     "limiter",
     "send_alert",
+    "send_note",
 ]

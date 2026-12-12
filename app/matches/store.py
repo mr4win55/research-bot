@@ -22,6 +22,19 @@ from app.matches.parse import append_channel
 
 logger = logging.getLogger(__name__)
 
+# أسماء وهمية من OCR أو من نصوص عامة: صفوف بلا قيمة للتذاكر
+JUNK_TEAMS = (
+    "لاعب",
+    "لاعبين",
+    "مصرفي",
+    "مصرفيين",
+    "فريق 1",
+    "فريق 2",
+    "player",
+    "unknown",
+    "غير معروف",
+)
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tickets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -809,6 +822,43 @@ class MatchStore:
             "shown": int(row["shown"] or 0),
             "broken": int(row["broken"] or 0),
         }
+
+    def delete_junk(self) -> int:
+        """يحذف الصفوف الخردة: فريق وهمي، أو بلا فريق/توقع. يعيد عدد المحذوف."""
+        names = [name.lower() for name in JUNK_TEAMS]
+        placeholders = ",".join("?" * len(names))
+        sql = (
+            "SELECT id FROM tickets WHERE lower(trim(home)) IN ("
+            + placeholders
+            + ") OR lower(trim(away)) IN ("
+            + placeholders
+            + ") OR trim(home)='' OR trim(away)='' OR trim(pick)=''"
+        )
+        with self._lock:
+            assert self._conn is not None
+            ids = [int(row[0]) for row in self._conn.execute(sql, names + names).fetchall()]
+            for ticket_id in ids:
+                self._conn.execute("DELETE FROM ticket_sources WHERE ticket_id=?", (ticket_id,))
+                self._conn.execute("DELETE FROM settlements WHERE ticket_id=?", (ticket_id,))
+                self._conn.execute("DELETE FROM tickets WHERE id=?", (ticket_id,))
+            self._conn.commit()
+        if ids:
+            logger.info("تذاكر: حذف %d صف خردة", len(ids))
+        return len(ids)
+
+    def pending_results(self, limit: int = 5) -> List[Dict[str, Any]]:
+        """مباريات مضت بلا نتيجة مسجّلة (لتذكير المشرف بـ /result)."""
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        with self._lock:
+            assert self._conn is not None
+            rows = self._conn.execute(
+                "SELECT t.date AS date, t.home AS home, t.away AS away "
+                "FROM tickets t LEFT JOIN results r ON r.match_key = t.match_key "
+                "WHERE t.date<>'' AND t.date < ? AND r.match_key IS NULL "
+                "GROUP BY t.match_key ORDER BY t.date DESC LIMIT ?",
+                (today, max(1, int(limit))),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     # ----------------------------------------------------------------- write
     def mark_shown(self, ids: Iterable[int]) -> None:

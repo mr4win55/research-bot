@@ -39,6 +39,8 @@ class CommandsMixin(HandlerBase):
         if not self.is_allowed(update):
             return
         quota = await self.state.aget_quota_summary()
+        queued = await self.state.aocr_queue_count()
+        ocr_limit = self.settings.ocr_daily_limit
         has_backup = os.path.exists(self.settings.backup_db_path)
         await self.reply(
             context.bot,
@@ -46,6 +48,8 @@ class CommandsMixin(HandlerBase):
             f"📈 **حالة الحصص والاستخدام ({quota['day']})**\n"
             f"• Cloudflare: {quota['cf_calls']} طلب | ~{quota['cf_neurons']}/"
             f"{self.settings.cf_daily_neuron_limit} neuron اليوم\n"
+            f"• الصور المقروءة اليوم: {quota.get('ocr_images', 0)}/"
+            f"{ocr_limit if ocr_limit > 0 else 'بلا حد'} | في الطابور: {queued}\n"
             f"• Gemini: {quota['gem_day']}/{self.settings.gemini_daily_req_limit} اليوم | "
             f"{quota['gem_month']}/{self.settings.gemini_monthly_req_limit} في {quota['month']}\n"
             f"• Gemini: {'مفعّل' if self.gemini.configured else 'غير مضبوط'} | "

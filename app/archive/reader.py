@@ -119,6 +119,32 @@ class ArchiveReader:
             return None
         return str(row[0]) if row else None
 
+    def append_ocr_text(
+        self, source: str, message_id: Optional[int], text: str
+    ) -> bool:
+        """يضيف نص صورة مقروءة متأخراً إلى رسالة محفوظة (بلا تكرار)."""
+        from app.text import OCR_MARK
+
+        clean = (text or "").strip()
+        if message_id is None or not clean:
+            return False
+        try:
+            with sqlite3.connect(self.db_path, timeout=30) as conn:
+                row = conn.execute(
+                    "SELECT message_date, content FROM archive_messages "
+                    "WHERE source_channel=? AND message_id=? LIMIT 1",
+                    (source, message_id),
+                ).fetchone()
+        except sqlite3.Error:
+            return False
+        if not row:
+            return False
+        date, content = str(row[0] or ""), str(row[1] or "")
+        if OCR_MARK in content:
+            return False
+        updated = (content + "\n" + OCR_MARK + ": " + clean + "]").strip()
+        return self.ingest_channel_message(source, message_id, date, updated)
+
     # ----------------------------------------------------------------- ingest
     def ingest_channel_message(
         self, source: str, message_id: Optional[int], date: str, content: str

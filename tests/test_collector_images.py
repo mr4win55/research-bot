@@ -50,17 +50,33 @@ class FakeArchive:
         return True
 
 
+class FakeQueueState:
+    """قاعدة حالة مصغّرة: تجمع الصور المؤجلة فقط."""
+
+    def __init__(self) -> None:
+        self.queued: List[Tuple[str, str, str]] = []
+
+    async def aenqueue_ocr(self, key: str, source: str, ref: str) -> bool:
+        self.queued.append((key, source, ref))
+        return True
+
+
 class FakeCloudflare:
     """OCR وهمي يسجّل عدد الصور ويعدّها."""
 
     configured = True
 
-    def __init__(self) -> None:
+    def __init__(self, text: str = "TICKET TEXT", last_error: str = "") -> None:
         self.calls = 0
+        self.text = text
+        self.last_error = last_error
+        self.state = FakeQueueState()
 
-    async def ocr_image(self, data: bytes, mime: str = "image/jpeg") -> str:
+    async def ocr_image(
+        self, data: bytes, mime: str = "image/jpeg", key: str = ""
+    ) -> str:
         self.calls += 1
-        return "TICKET TEXT"
+        return self.text
 
 
 class FakeClient:
@@ -158,3 +174,31 @@ def test_collect_reads_subscribed_channels_and_ocr_images(
     assert OCR_MARK in contents[3]
     assert OCR_MARK in contents[4]
     assert 2 not in contents
+
+
+def test_images_are_queued_when_quota_is_gone(
+    settings: Settings, monkeypatch: Any
+) -> None:
+    """انتهاء الحصة يؤجل الصورة في الطابور بدل ضياعها."""
+    private = SimpleNamespace(
+        id=100, title="Private", username="", broadcast=True, megagroup=False
+    )
+    messages = {100: [FakeMessage(1, "", photo=True)]}
+    archive = FakeArchive()
+    cloudflare = FakeCloudflare(text="", last_error="daily_limit")
+    _install_fake_telethon(monkeypatch, FakeClient([private], messages))
+    local = settings.replace(
+        telegram_api_id=1,
+        telegram_api_hash="hash",
+        telegram_string_session="session",
+        channel_usernames=(),
+        source_channel_ids=(),
+    )
+
+    asyncio.run(collect(local, archive, cloudflare, usernames=[]))
+
+    assert cloudflare.state.queued
+    key, source, ref = cloudflare.state.queued[0]
+    assert key == "tg:100:1"
+    assert source == "tg"
+    assert '"message": 1' in ref

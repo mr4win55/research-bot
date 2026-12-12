@@ -484,6 +484,9 @@ def _ticket_from_segment(
 
     if not home or not away:
         return None
+    # أسماء وهمية من OCR أو من نص عام: ليست تذكرة حقيقية
+    if _is_junk_team(home) or _is_junk_team(away):
+        return None
     if not date and not pick:
         return None
     if not pick:
@@ -538,6 +541,17 @@ def _ticket_from_segment(
     ticket.note = " | ".join(notes)
     ticket.confidence = _confidence(ticket)
     return ticket
+
+
+_JUNK_TEAM = re.compile(
+    r"^(?:لاعب|لاعبين|مصرفي|مصرفيين|فريق ?[12]|player|players|unknown|غير معروف)$",
+    re.I,
+)
+
+
+def _is_junk_team(name: str) -> bool:
+    """هل الاسم اسم وهمي (OCR أو نص عام) لا يصلح كفريق؟"""
+    return bool(_JUNK_TEAM.match(" ".join(str(name or "").split())))
 
 
 def _ticket_from_caption(

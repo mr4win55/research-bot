@@ -167,9 +167,17 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
             settings, "telegram_string_session", ""
         ):
             async def _loop() -> None:
+                """سحب دوري + قراءة الصور المؤجلة عند تجديد الحصة.
+
+                حتى مع ``PULL_INTERVAL_MINUTES=0`` تبقى الحلقة تعمل كل 30 دقيقة:
+                الصور المؤجلة تُقرأ تلقائياً بعد 00:00 UTC بلا أمر يدوي.
+                """
+                from app.alerts import send_note
                 from app.collector import collect_all
+                from app.collector.ocr_queue import retry_pending
                 from app.concurrency import run_db
 
+                await asyncio.sleep(5)
                 while True:
                     try:
                         saved = await collect_all(settings, services.archive, services.cloudflare)
@@ -178,10 +186,27 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
                             logger.info("سحب تلقائي: %d منشور", saved)
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("فشل سحب تلقائي: %s", type(exc).__name__)
+                    # صور لم تُقرأ بسبب انتهاء الحصة: تُعاد المحاولة الآن
+                    try:
+                        done = await retry_pending(
+                            settings, services.archive, services.cloudflare
+                        )
+                        if done:
+                            await run_db(services.bot.tickets.refresh)
+                            logger.info("قراءة صور مؤجلة: %d", done)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("فشل قراءة الصور المؤجلة: %s", type(exc).__name__)
+                    if getattr(services.cloudflare, "vision_blocked", False):
+                        await send_note(
+                            application.bot,
+                            settings,
+                            "🔒 توقفت قراءة صور القنوات: حصة Cloudflare اليومية انتهت أو "
+                            "التوكن مرفوض. الصور الجديدة محفوظة في الطابور وتُقرأ تلقائياً "
+                            "بعد تجديد الحصة (00:00 UTC).",
+                            fingerprint="ocr_quota",
+                        )
                     interval = int(getattr(settings, "pull_interval_minutes", 0) or 0) * 60
-                    if interval <= 60 and not getattr(settings, "pull_interval_minutes", 0):
-                        break
-                    await asyncio.sleep(max(60, interval))
+                    await asyncio.sleep(max(300, interval if interval > 0 else 1800))
             application.bot_data["pull_task"] = asyncio.ensure_future(_loop())
 
         # نسخ احتياطي دوري لقواعد البيانات إلى قناة الأرشيف
@@ -220,6 +245,7 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
     app.add_handler(CommandHandler("pull", bot.cmd_pull))
     app.add_handler(CommandHandler("channels", bot.cmd_channels))
     app.add_handler(CommandHandler("backup", bot.cmd_backup))
+    app.add_handler(CommandHandler("clean", bot.cmd_clean))
     app.add_handler(CommandHandler("result", bot.cmd_result))
     app.add_handler(CommandHandler("stats", bot.cmd_stats))
     app.add_handler(CallbackQueryHandler(bot.on_callback))

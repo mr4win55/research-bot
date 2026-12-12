@@ -106,6 +106,8 @@ class CloudflareAIClient:
         self.models = list(settings.cloudflare_models)
         # يُضبط عند رفض التوكن (401/403) فلا نعيد المحاولة حتى إعادة التشغيل
         self._vision_blocked = False
+        # سبب آخر فشل لقراءة الصورة: daily_limit أو blocked أو failed
+        self._last_error = ""
 
     @property
     def configured(self) -> bool:
@@ -114,14 +116,20 @@ class CloudflareAIClient:
 
     @property
     def vision_blocked(self) -> bool:
-        """هل أوقف Cloudflare قراءة الصور (توكن مرفوض)؟"""
+        """هل أوقف Cloudflare قراءة الصور (توكن مرفوض أو حصة منتهية)؟"""
         return self._vision_blocked
+
+    @property
+    def last_error(self) -> str:
+        """سبب آخر فشل لقراءة الصورة، ليعرف المجمّع أن الصورة تُؤجَّل."""
+        return self._last_error
 
     def _block_vision(self, status: int, reason: str = "") -> None:
         """يوقف محاولات OCR بعد رفض التوكن أو انتهاء الحصة، بسطر سجل واحد."""
         if self._vision_blocked:
             return
         self._vision_blocked = True
+        self._last_error = "blocked"
         if reason:
             logger.error("OCR متوقف: %s (رد %s).", reason, status)
             return
@@ -261,19 +269,42 @@ class CloudflareAIClient:
             return ""
 
     async def ocr_image(
-        self, image_bytes: bytes, mime: str = "image/jpeg"
+        self, image_bytes: bytes, mime: str = "image/jpeg", key: str = ""
     ) -> Optional[str]:
-        """يستخرج نصاً من صورة عبر نماذج الرؤية بالترتيب (مع تبديل عند الضعف)."""
+        """يستخرج نصاً من صورة عبر نماذج الرؤية بالترتيب (مع تبديل عند الضعف).
+
+        ``key`` مفتاح ثابت للصورة (قناة + معرّف رسالة، أو رابط): إن قُرئت
+        سابقاً يُعاد نصها من الذاكرة بلا استهلاك حصة ولا طلب شبكة.
+        """
+        if key:
+            try:
+                cached = await self.state.aget_ocr_text(key)
+            except Exception as exc:  # noqa: BLE001 - الذاكرة لا تمنع القراءة
+                logger.warning("تعذر قراءة ذاكرة OCR: %s", type(exc).__name__)
+                cached = None
+            if cached:
+                logger.info("OCR من الذاكرة: %s", key[:90])
+                self._last_error = ""
+                return cached
         if self._vision_blocked or not self.configured or not image_bytes:
+            self._last_error = self._last_error or "blocked"
             return None
         if not await self.state.acan_use_cloudflare(OCR_NEURONS):
             logger.info("تجاوز حد Cloudflare — تخطي OCR")
+            self._last_error = "daily_limit"
             return None
         runner = OCRRunner(self.settings, self.state, self.ocr_with_model)
         result = await runner.run(image_bytes, mime)
         if result.ok:
             await self.state.arecord_cloudflare_usage(result.neurons)
+            if key:
+                try:
+                    await self.state.asave_ocr_text(key, result.text)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("تعذر حفظ نص OCR: %s", type(exc).__name__)
+            self._last_error = ""
             return result.text
+        self._last_error = result.error or "failed"
         return None
 
 

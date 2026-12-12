@@ -58,11 +58,12 @@ async def restore_from_channel(bot: Any, settings: Any, archive: ArchiveReader) 
     os.makedirs(settings.import_dir, exist_ok=True)
     name = os.path.basename(getattr(document, "file_name", "") or "backup.db")
     tmp = os.path.join(settings.import_dir, f"restore_{uuid.uuid4().hex}_{name}")
+    reason = ""
     try:
         telegram_file = await bot.get_file(document.file_id)
         await telegram_file.download_to_drive(custom_path=tmp)
         if name.lower().endswith(".zip"):
-            status = await _run(_restore_zip, settings, tmp)
+            status, reason = await _run(_restore_zip, settings, tmp)
         else:
             status = await _run(archive.import_file, tmp, name)
     except (TelegramError, OSError) as exc:
@@ -76,7 +77,12 @@ async def restore_from_channel(bot: Any, settings: Any, archive: ArchiveReader) 
                 pass
 
     if status not in ("db", "txt", "zip"):
-        return "الملف المثبّت ليس نسخة صالحة."
+        size = int(getattr(document, "file_size", 0) or 0)
+        detail = f" ({name}، {size} بايت)" if name else ""
+        if reason:
+            detail += f": {reason}"
+        logger.warning("النسخة المثبتة غير صالحة%s", detail)
+        return f"الملف المثبّت ليس نسخة صالحة{detail}. راجع سجل Render."
     try:
         info = await _run(archive.warm_index)
         return f"تمت استعادة {name}: {info.indexed_docs} سجل مفهرس."
@@ -127,11 +133,13 @@ def _valid_sqlite(path: str) -> bool:
         return False
 
 
-def _restore_zip(settings: Any, zip_path: str) -> str:
+def _restore_zip(settings: Any, zip_path: str) -> tuple:
     """يستخرج matches.db و archive.db و bot_state.db من ملف zip إلى مساراتها.
 
-    لا يُستبدل أي ملف محلي إلا بعد التحقق من أن المستخرج قاعدة SQLite سليمة،
-    حتى لا تدمّر نسخة تالفة البيانات الحالية.
+    يعيد ``(status, reason)``: ``("zip", "")`` عند النجاح، و``("invalid", سبب)``
+    عند الفشل مع سبب يظهر في السجل و``/status``. لا يُستبدل أي ملف محلي
+    إلا بعد التحقق من أن المستخرج قاعدة SQLite سليمة، حتى لا تدمّر نسخة
+    تالفة البيانات الحالية.
     """
     import shutil
     import tempfile
@@ -148,6 +156,9 @@ def _restore_zip(settings: Any, zip_path: str) -> str:
     }
     restored = 0
     try:
+        if not zipfile.is_zipfile(zip_path):
+            size = os.path.getsize(zip_path) if os.path.exists(zip_path) else 0
+            return "invalid", f"الملف ليس zip صالحاً (size={size})"
         with zipfile.ZipFile(zip_path) as zf, tempfile.TemporaryDirectory() as work:
             staged = []
             for info in zf.infolist():
@@ -166,12 +177,18 @@ def _restore_zip(settings: Any, zip_path: str) -> str:
                 os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
                 os.replace(temp_path, target)
                 restored += 1
-    except (zipfile.BadZipFile, OSError) as exc:
-        logger.warning("تعذر استخراج النسخة zip: %s", type(exc).__name__)
-        return "invalid"
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError) as exc:
+        logger.warning(
+            "تعذر استخراج النسخة zip %s (%d بايت): %s: %s",
+            os.path.basename(zip_path),
+            os.path.getsize(zip_path) if os.path.exists(zip_path) else 0,
+            type(exc).__name__,
+            exc,
+        )
+        return "invalid", f"{type(exc).__name__}: {exc}"[:200]
     if not restored:
-        return "invalid"
-    return "zip"
+        return "invalid", "لا ملف SQLite صالحاً داخل zip"
+    return "zip", ""
 
 
 __all__ = ["restore_from_channel", "pin_backup"]

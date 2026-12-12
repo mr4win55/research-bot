@@ -28,6 +28,19 @@ def _username_of(entity: Any) -> str:
     return (getattr(entity, "username", "") or "").strip().lstrip("@").lower()
 
 
+def _queue_ref(entity: Any, source: str, msg_id: Any) -> str:
+    """مرجع صورة مُؤجّلة: اسم القناة إن وُجد وإلا معرّفها، مع معرّف الرسالة."""
+    import json
+
+    return json.dumps(
+        {
+            "channel": _username_of(entity) or str(source),
+            "message": int(msg_id) if msg_id is not None else 0,
+        },
+        ensure_ascii=False,
+    )
+
+
 async def collect(
     settings: Any, archive: Any, cloudflare: Any, usernames: Any = None
 ) -> int:
@@ -116,6 +129,7 @@ async def collect(
                     and getattr(cloudflare, "configured", False)
                     and not getattr(cloudflare, "vision_blocked", False)
                 )
+                image_key = f"tg:{source}:{msg_id}"
                 if has_image and vision_ready:
                     try:
                         data = await client.download_media(msg, bytes)
@@ -123,13 +137,29 @@ async def collect(
                             from app.matches.scrape import image_mime
 
                             img_text = (
-                                await cloudflare.ocr_image(data, image_mime(data)) or ""
+                                await cloudflare.ocr_image(
+                                    data, image_mime(data), key=image_key
+                                )
+                                or ""
                             )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning(
                             "OCR صورة Telethon فشل: %s: %s",
                             type(exc).__name__,
                             str(exc)[:200],
+                        )
+                    if not img_text and getattr(cloudflare, "last_error", "") in (
+                        "daily_limit",
+                        "blocked",
+                    ):
+                        # الحصة انتهت: نؤجل الصورة إلى الطابور بدل ضياعها
+                        from app.collector.ocr_queue import enqueue
+
+                        await enqueue(
+                            getattr(cloudflare, "state", None),
+                            image_key,
+                            "tg",
+                            _queue_ref(entity, source, msg_id),
                         )
                 if img_text:
                     body = (body + "\n[نص مستخرج من الصورة: " + img_text + "]").strip()

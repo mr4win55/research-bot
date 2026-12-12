@@ -109,6 +109,77 @@ def test_restore_can_be_disabled(settings: Settings) -> None:
     assert "مغلقة" in note
 
 
+class FakeBytesFile:
+    """ملف يُنزّل بايتات جاهزة (zip سليم أو تالف)."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    async def download_to_drive(self, custom_path: str) -> None:
+        with open(custom_path, "wb") as handle:
+            handle.write(self.data)
+
+
+class BytesBot(FakeBot):
+    """بوت يعيد ملفاً ببايتات محددة."""
+
+    def __init__(self, chat: Optional[FakeChat], data: bytes) -> None:
+        super().__init__(chat)
+        self.data = data
+
+    async def get_file(self, file_id: str) -> FakeBytesFile:
+        return FakeBytesFile(self.data)
+
+
+def test_corrupt_zip_reports_reason(settings: Settings) -> None:
+    """zip تالف يُشرح سببه في الرد بدل رسالة غامضة."""
+    local = _settings(settings)
+    archive = ArchiveReader(local)
+    bot = BytesBot(
+        FakeChat(FakePinnedMessage(FakeDocument("backup_abc.zip"))), b"not a zip"
+    )
+
+    note = asyncio.run(restore_from_channel(bot, local, archive))
+
+    assert "ليس نسخة صالحة" in note
+    assert "backup_abc.zip" in note
+
+
+def test_valid_zip_restores_all_databases(settings: Settings, tmp_path: Any) -> None:
+    """zip سليم يستعيد matches.db و archive.db و bot_state.db."""
+    import sqlite3
+    import zipfile
+
+    local = _settings(settings)
+    archive = ArchiveReader(local)
+    work = tmp_path / "work"
+    work.mkdir()
+    names = ["matches.db", "bot_state.db", "secretary.db"]
+    for name in names:
+        path = work / name
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+        conn.execute("INSERT INTO t (v) VALUES ('x')")
+        conn.commit()
+        conn.close()
+    zip_path = work / "backup_ok.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for name in names:
+            zf.write(work / name, arcname=name)
+
+    bot = BytesBot(
+        FakeChat(FakePinnedMessage(FakeDocument("backup_ok.zip"))),
+        zip_path.read_bytes(),
+    )
+
+    note = asyncio.run(restore_from_channel(bot, local, archive))
+
+    assert "تمت استعادة" in note
+    assert (tmp_path / "matches.db").exists()
+    assert (tmp_path / "bot_state.db").exists()
+    assert (tmp_path / "secretary.db").exists()
+
+
 def test_pin_backup_calls_telegram(settings: Settings) -> None:
     bot = FakeBot(FakeChat(None))
     message = FakePinnedMessage(FakeDocument("secretary.db"))

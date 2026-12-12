@@ -358,6 +358,47 @@ def test_quota_error_stops_ocr_for_the_day(
         state.close()
 
 
+def test_cached_image_is_not_sent_again(settings: Settings) -> None:
+    """صورة سبق قراءتها تُعاد من الذاكرة بلا طلب شبكة ولا حصة."""
+    local = _settings(
+        settings, cloudflare_account_id="account", cloudflare_ai_token="token"
+    )
+    state = StateManager(local)
+    state.save_ocr_text("tg:1:2", "OSASUNA VS ELCHE")
+    calls: List[str] = []
+
+    async def fake(model: str, data: bytes, mime: str) -> str:
+        calls.append(model)
+        return "NEW TEXT"
+
+    try:
+        client = CloudflareAIClient(local, state)
+        client.ocr_with_model = fake  # type: ignore[assignment]
+        assert asyncio.run(client.ocr_image(b"img", key="tg:1:2")) == "OSASUNA VS ELCHE"
+        assert calls == []
+        assert client.last_error == ""
+    finally:
+        state.close()
+
+
+def test_daily_limit_sets_last_error(settings: Settings) -> None:
+    """انتهاء الحد اليومي يُعلن سببه حتى يُؤجَّل الصورة إلى الطابور."""
+    local = _settings(
+        settings,
+        cloudflare_account_id="account",
+        cloudflare_ai_token="token",
+        ocr_daily_limit=1,
+    )
+    state = StateManager(local)
+    state.record_ocr_attempt(MODEL_A, ok=True)
+    try:
+        client = CloudflareAIClient(local, state)
+        assert asyncio.run(client.ocr_image(b"img")) is None
+        assert client.last_error == "daily_limit"
+    finally:
+        state.close()
+
+
 def test_auth_error_stops_ocr_after_one_call(
     settings: Settings, monkeypatch: object
 ) -> None:

@@ -87,6 +87,17 @@ class StateManager:
                 "CREATE TABLE IF NOT EXISTS discovered_channels ("
                 "username TEXT PRIMARY KEY COLLATE NOCASE, added_at INTEGER NOT NULL)"
             )
+            # ذاكرة الصور: كل صورة تُقرأ مرة واحدة فقط، فلا تتكرر ولا تُحرق الحصة
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS ocr_images (image_key TEXT PRIMARY KEY, "
+                "text TEXT NOT NULL, created_at INTEGER NOT NULL)"
+            )
+            # طابور الصور التي لم تُقرأ بعد (انتهت الحصة) لإعادة المحاولة تلقائياً
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS ocr_queue (image_key TEXT PRIMARY KEY, "
+                "source TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', "
+                "created_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)"
+            )
             self._conn.commit()
 
     def close(self) -> None:
@@ -181,6 +192,7 @@ class StateManager:
                 "cf_neurons": row["cf_neurons_est"],
                 "gem_day": row["gemini_calls"],
                 "gem_month": month_calls,
+                "ocr_images": self.ocr_images_today(),
             }
 
     # ------------------------------------------------------------------ كاش
@@ -287,6 +299,98 @@ class StateManager:
         if limit <= 0:
             return True
         return self.ocr_attempts_today() < limit
+
+    def ocr_images_today(self) -> int:
+        """عدد الصور التي نجح قراءتها اليوم (attempts - failures لكل النماذج)."""
+        with self._lock:
+            assert self._conn is not None
+            day = self._keys()[0]
+            row = self._conn.execute(
+                "SELECT COALESCE(SUM(attempts - failures),0) FROM ocr_stats WHERE day_key=?",
+                (day,),
+            ).fetchone()
+        return int(row[0] or 0)
+
+    # ------------------------------------------------------ ذاكرة صور OCR
+    def get_ocr_text(self, key: str) -> Optional[str]:
+        """نص صورة سبق قراءتها (نفس المفتاح)، أو ``None``."""
+        if not key:
+            return None
+        with self._lock:
+            assert self._conn is not None
+            row = self._conn.execute(
+                "SELECT text FROM ocr_images WHERE image_key=?", (key,)
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    def save_ocr_text(self, key: str, text: str) -> None:
+        """يخزّن نص صورة مقروءة حتى لا تُقرأ مرة أخرى."""
+        if not key or not (text or "").strip():
+            return
+        with self._lock:
+            assert self._conn is not None
+            self._conn.execute(
+                "INSERT OR REPLACE INTO ocr_images (image_key, text, created_at) VALUES (?,?,?)",
+                (key, text.strip(), int(_now())),
+            )
+            self._conn.commit()
+
+    # ------------------------------------------------------- طابور صور OCR
+    def enqueue_ocr(self, key: str, source: str, ref: str) -> bool:
+        """يضيف صورة إلى طابور القراءة المتأخرة. يعيد ``True`` إن أُضيفت."""
+        if not key or not ref:
+            return False
+        with self._lock:
+            assert self._conn is not None
+            cursor = self._conn.execute(
+                "INSERT OR IGNORE INTO ocr_queue (image_key, source, ref, created_at) "
+                "VALUES (?,?,?,?)",
+                (key, source, ref, int(_now())),
+            )
+            self._conn.commit()
+            return bool(cursor.rowcount)
+
+    def pending_ocr(self, limit: int = 5) -> List[Dict[str, Any]]:
+        """أقدم صور الطابور أولاً."""
+        with self._lock:
+            assert self._conn is not None
+            rows = self._conn.execute(
+                "SELECT image_key, source, ref, attempts FROM ocr_queue "
+                "ORDER BY created_at, rowid LIMIT ?",
+                (max(0, int(limit)),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def drop_ocr(self, key: str) -> None:
+        """يحذف صورة من الطابور بعد قراءتها أو نفاد المحاولات."""
+        if not key:
+            return
+        with self._lock:
+            assert self._conn is not None
+            self._conn.execute("DELETE FROM ocr_queue WHERE image_key=?", (key,))
+            self._conn.commit()
+
+    def bump_ocr_attempt(self, key: str) -> int:
+        """يزيد عدد محاولات صورة في الطابور ويعيد العدد الجديد."""
+        if not key:
+            return 0
+        with self._lock:
+            assert self._conn is not None
+            self._conn.execute(
+                "UPDATE ocr_queue SET attempts=attempts+1 WHERE image_key=?", (key,)
+            )
+            row = self._conn.execute(
+                "SELECT attempts FROM ocr_queue WHERE image_key=?", (key,)
+            ).fetchone()
+            self._conn.commit()
+        return int(row[0]) if row else 0
+
+    def ocr_queue_count(self) -> int:
+        """عدد الصور المنتظرة في الطابور."""
+        with self._lock:
+            assert self._conn is not None
+            row = self._conn.execute("SELECT COUNT(*) FROM ocr_queue").fetchone()
+        return int(row[0] or 0)
 
     # --------------------------------------------------------------- إثراء
     def enrich_calls_today(self) -> int:
@@ -451,6 +555,27 @@ class StateManager:
 
     async def acan_use_ocr(self, limit: int) -> bool:
         return await run_db(self.can_use_ocr, limit)
+
+    async def aget_ocr_text(self, key: str) -> Optional[str]:
+        return await run_db(self.get_ocr_text, key)
+
+    async def asave_ocr_text(self, key: str, text: str) -> None:
+        await run_db(self.save_ocr_text, key, text)
+
+    async def aenqueue_ocr(self, key: str, source: str, ref: str) -> bool:
+        return await run_db(self.enqueue_ocr, key, source, ref)
+
+    async def apending_ocr(self, limit: int = 5) -> List[Dict[str, Any]]:
+        return await run_db(self.pending_ocr, limit)
+
+    async def adrop_ocr(self, key: str) -> None:
+        await run_db(self.drop_ocr, key)
+
+    async def abump_ocr_attempt(self, key: str) -> int:
+        return await run_db(self.bump_ocr_attempt, key)
+
+    async def aocr_queue_count(self) -> int:
+        return await run_db(self.ocr_queue_count)
 
     async def acan_use_enrich(self, limit: int) -> bool:
         return await run_db(self.can_use_enrich, limit)

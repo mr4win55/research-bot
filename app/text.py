@@ -10,6 +10,8 @@ import re
 from typing import List, Tuple
 
 BACKUP_MARK = "secretarydbbackup"
+# علامة نص الصورة المستخرج: تمنع قراءة الصورة مرة أخرى
+OCR_MARK = "[نص مستخرج من الصورة"
 
 FORCE_SEARCH_PREFIXES = (
     "بحث ويب:",
