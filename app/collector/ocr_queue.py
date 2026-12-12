@@ -60,14 +60,17 @@ async def retry_pending(
                 text = await _from_telegram(settings, cloudflare, archive, key, row)
         except Exception as exc:  # noqa: BLE001
             logger.warning("إعادة قراءة صورة مؤجلة فشلت: %s", type(exc).__name__)
-        try:
-            if text:
+        if text:
+            try:
                 await state.adrop_ocr(key)
-                done += 1
-                continue
-            if getattr(cloudflare, "last_error", "") in ("daily_limit", "blocked"):
-                # الحصة ما زالت منتهية: نترك الطابور كما هو للمحاولة القادمة
-                break
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("تعذر حذف صورة من الطابور: %s", type(exc).__name__)
+            done += 1
+            continue
+        if getattr(cloudflare, "last_error", "") in ("daily_limit", "blocked"):
+            # الحصة ما زالت منتهية: نترك الطابور كما هو للمحاولة القادمة
+            break
+        try:
             attempts = await state.abump_ocr_attempt(key)
             if attempts >= MAX_ATTEMPTS:
                 await state.adrop_ocr(key)
@@ -129,6 +132,9 @@ async def _from_telegram(
         await client.connect()
         if not await client.is_user_authorized():
             return ""
+        if isinstance(channel, int):
+            # get_entity بالمعرّف الرقمي يحتاج ذاكرة كيانات مليئة أولاً
+            await client.get_dialogs(limit=200)
         entity = await client.get_entity(channel)
         source = str(getattr(entity, "id", channel))
         msgs = await client.get_messages(entity, ids=message_id)
