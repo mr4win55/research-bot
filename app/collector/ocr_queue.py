@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = 10
+# عمر أقصى للصورة في الطابور: بعد 3 أيام تُحذف (تكرار المحاولة بلا جدوى)
+MAX_AGE_SECONDS = 3 * 24 * 3600
 
 
 async def enqueue(state: Any, key: str, source: str, ref: str) -> bool:
@@ -35,12 +38,27 @@ async def retry_pending(
     settings: Any,
     archive: Any,
     cloudflare: Any,
-    limit: int = 5,
+    limit: int = 0,
+    budget_seconds: float = -1,
 ) -> int:
-    """يقرأ أقدم صور الطابور ويعيد المحاولة. يعيد عدد الصور التي نجحت."""
+    """يقرأ أقدم صور الطابور ويعيد المحاولة. يعيد عدد الصور التي نجحت.
+
+    الحد بالوقت لا بعدد ثابت: تُقرأ الصور حتى نهاية الميزانية الزمنية
+    (``OCR_QUEUE_BUDGET_SECONDS``، الافتراضي 240 ثانية)، فتستفيد الدورة من
+    كل وقتها المتاح بدل 5 صور فقط. ``limit`` سقف أمان لعدد الصفوف المقروءة.
+    المحرك المحلي وحده يكفي: وجود Cloudflare ليس شرطاً.
+    """
     state = getattr(cloudflare, "state", None)
-    if state is None or not getattr(cloudflare, "configured", False):
+    if state is None:
         return 0
+    local_ready = bool(getattr(getattr(cloudflare, "local_ocr", None), "available", False))
+    if not local_ready and not getattr(cloudflare, "configured", False):
+        return 0
+    if limit <= 0:
+        limit = int(getattr(settings, "ocr_queue_limit", 200) or 200)
+    if budget_seconds < 0:
+        budget_seconds = float(getattr(settings, "ocr_queue_budget_seconds", 240) or 0)
+    deadline = time.monotonic() + max(0.0, budget_seconds)
     try:
         rows = await state.apending_ocr(limit)
     except Exception as exc:  # noqa: BLE001
@@ -51,7 +69,18 @@ async def retry_pending(
 
     done = 0
     for row in rows:
+        if time.monotonic() >= deadline:
+            logger.info("انتهى وقت قراءة الطابور — الباقي في الدورة القادمة")
+            break
         key = str(row.get("image_key") or "")
+        created = int(row.get("created_at") or 0)
+        if created and time.time() - created > MAX_AGE_SECONDS:
+            try:
+                await state.adrop_ocr(key)
+                logger.info("حذف صورة من الطابور بعد 3 أيام: %s", key[:90])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("تعذر حذف صورة قديمة: %s", type(exc).__name__)
+            continue
         text = ""
         try:
             if str(row.get("source") or "") == "url":
@@ -67,8 +96,11 @@ async def retry_pending(
                 logger.warning("تعذر حذف صورة من الطابور: %s", type(exc).__name__)
             done += 1
             continue
-        if getattr(cloudflare, "last_error", "") in ("daily_limit", "blocked"):
-            # الحصة ما زالت منتهية: نترك الطابور كما هو للمحاولة القادمة
+        if (
+            getattr(cloudflare, "last_error", "") in ("daily_limit", "blocked")
+            and not local_ready
+        ):
+            # الحصة ما زالت منتهية والمحرك المحلي غير متاح: نترك الباقي للدورة القادمة
             break
         try:
             attempts = await state.abump_ocr_attempt(key)
@@ -155,4 +187,4 @@ async def _from_telegram(
     return text
 
 
-__all__ = ["MAX_ATTEMPTS", "enqueue", "retry_pending"]
+__all__ = ["MAX_AGE_SECONDS", "MAX_ATTEMPTS", "enqueue", "retry_pending"]

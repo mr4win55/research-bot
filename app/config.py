@@ -148,6 +148,9 @@ class Settings:
     ocr_paddle_threads: int = 1
     # أقل ذاكرة حرة (MB) قبل تحميل محرك OCR المحلي
     ocr_memory_min_mb: int = 450
+    # طابور الصور المؤجلة: ميزانية زمنية للدورة (ثانية) وسقف لعدد الصفوف
+    ocr_queue_budget_seconds: int = 240
+    ocr_queue_limit: int = 200
     # إثراء JSON الصارم: حد يومي، عمر كاش، وعدد إعادات المحاولة
     enrich_daily_limit: int = 60
     enrich_cache_ttl: int = 6 * 3600
@@ -258,6 +261,8 @@ def load_settings(environ: Optional[Mapping[str, str]] = None) -> Settings:
         ocr_paddle_lang=_text(env, "OCR_PADDLE_LANG", "arabic") or "arabic",
         ocr_paddle_threads=max(1, _number(env, "OCR_PADDLE_THREADS", 1)),
         ocr_memory_min_mb=max(0, _number(env, "OCR_MEMORY_MIN_MB", 450)),
+        ocr_queue_budget_seconds=max(0, _number(env, "OCR_QUEUE_BUDGET_SECONDS", 240)),
+        ocr_queue_limit=max(1, _number(env, "OCR_QUEUE_LIMIT", 200)),
         enrich_daily_limit=max(0, _number(env, "ENRICH_DAILY_LIMIT", 60)),
         enrich_cache_ttl=max(0, _number(env, "ENRICH_CACHE_TTL", 6 * 3600)),
         enrich_retries=max(0, _number(env, "ENRICH_RETRIES", 1)),

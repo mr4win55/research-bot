@@ -98,6 +98,11 @@ class StateManager:
                 "source TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', "
                 "created_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)"
             )
+            # مؤشر آخر معرّف رسالة لكل قناة: يمنع إعادة قراءة القديم كل مرة
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS channel_cursors (channel_key TEXT PRIMARY KEY, "
+                "last_message_id INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"
+            )
             self._conn.commit()
 
     def close(self) -> None:
@@ -355,7 +360,7 @@ class StateManager:
         with self._lock:
             assert self._conn is not None
             rows = self._conn.execute(
-                "SELECT image_key, source, ref, attempts FROM ocr_queue "
+                "SELECT image_key, source, ref, created_at, attempts FROM ocr_queue "
                 "ORDER BY created_at, rowid LIMIT ?",
                 (max(0, int(limit)),),
             ).fetchall()
@@ -384,6 +389,33 @@ class StateManager:
             ).fetchone()
             self._conn.commit()
         return int(row[0]) if row else 0
+
+    # ------------------------------------------------- مؤشر آخر رسالة بقناة
+    def get_channel_cursor(self, key: str) -> int:
+        """آخر معرّف رسالة قُرئت في القناة، أو 0 إن لم تُقرأ بعد."""
+        if not key:
+            return 0
+        with self._lock:
+            assert self._conn is not None
+            row = self._conn.execute(
+                "SELECT last_message_id FROM channel_cursors WHERE channel_key=?", (key,)
+            ).fetchone()
+        return int(row[0] or 0) if row else 0
+
+    def set_channel_cursor(self, key: str, message_id: int) -> None:
+        """يحفظ آخر معرّف رسالة قُرئت في القناة (لا يتراجع للخلف)."""
+        if not key:
+            return
+        with self._lock:
+            assert self._conn is not None
+            self._conn.execute(
+                "INSERT INTO channel_cursors (channel_key, last_message_id, updated_at) "
+                "VALUES (?,?,?) ON CONFLICT(channel_key) DO UPDATE SET "
+                "last_message_id=excluded.last_message_id, updated_at=excluded.updated_at "
+                "WHERE excluded.last_message_id > channel_cursors.last_message_id",
+                (key, int(message_id), int(_now())),
+            )
+            self._conn.commit()
 
     def ocr_queue_count(self) -> int:
         """عدد الصور المنتظرة في الطابور."""
@@ -573,6 +605,12 @@ class StateManager:
 
     async def abump_ocr_attempt(self, key: str) -> int:
         return await run_db(self.bump_ocr_attempt, key)
+
+    async def aget_channel_cursor(self, key: str) -> int:
+        return await run_db(self.get_channel_cursor, key)
+
+    async def aset_channel_cursor(self, key: str, message_id: int) -> None:
+        await run_db(self.set_channel_cursor, key, message_id)
 
     async def aocr_queue_count(self) -> int:
         return await run_db(self.ocr_queue_count)

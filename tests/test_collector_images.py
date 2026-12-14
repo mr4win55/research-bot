@@ -55,10 +55,17 @@ class FakeQueueState:
 
     def __init__(self) -> None:
         self.queued: List[Tuple[str, str, str]] = []
+        self.cursors: Dict[str, int] = {}
 
     async def aenqueue_ocr(self, key: str, source: str, ref: str) -> bool:
         self.queued.append((key, source, ref))
         return True
+
+    async def aget_channel_cursor(self, key: str) -> int:
+        return self.cursors.get(key, 0)
+
+    async def aset_channel_cursor(self, key: str, message_id: int) -> None:
+        self.cursors[key] = int(message_id)
 
 
 class FakeCloudflare:
@@ -86,6 +93,7 @@ class FakeClient:
     def __init__(self, dialogs: List[Any], messages: Dict[int, List[FakeMessage]]) -> None:
         self.dialogs = dialogs
         self.messages = messages
+        self.min_ids: List[int] = []
         self.entities = {getattr(item, "username", "") or "": item for item in dialogs}
 
     async def connect(self) -> None:  # noqa: D401 - بديل بسيط
@@ -102,8 +110,12 @@ class FakeClient:
             return self.entities[channel]
         return channel
 
-    async def get_messages(self, entity: Any, limit: int = 50) -> List[FakeMessage]:
-        return self.messages.get(int(entity.id), [])
+    async def get_messages(
+        self, entity: Any, limit: int = 50, min_id: int = 0
+    ) -> List[FakeMessage]:
+        self.min_ids.append(min_id)
+        rows = self.messages.get(int(entity.id), [])
+        return [row for row in rows if int(row.id) > min_id]
 
     async def download_media(self, message: Any, file: Any) -> bytes:
         return b"\xff\xd8\xff-image"
@@ -175,6 +187,35 @@ def test_collect_reads_subscribed_channels_and_ocr_images(
     assert OCR_MARK in contents[3]
     assert OCR_MARK in contents[4]
     assert 2 not in contents
+
+
+def test_collect_reads_only_new_messages_after_cursor(
+    settings: Settings, monkeypatch: Any
+) -> None:
+    """المؤشر يمنع إعادة قراءة الرسائل القديمة: تُقرأ الجديدة فقط."""
+    private = SimpleNamespace(
+        id=100, title="Private", username="", broadcast=True, megagroup=False
+    )
+    messages = {100: [FakeMessage(1, "قديمة", photo=True), FakeMessage(2, "جديدة")]}
+    archive = FakeArchive()
+    cloudflare = FakeCloudflare()
+    cloudflare.state.cursors["100"] = 1
+    client = FakeClient([private], messages)
+    _install_fake_telethon(monkeypatch, client)
+    local = settings.replace(
+        telegram_api_id=1,
+        telegram_api_hash="hash",
+        telegram_string_session="session",
+        channel_usernames=(),
+        source_channel_ids=(),
+    )
+
+    saved = asyncio.run(collect(local, archive, cloudflare, usernames=[]))
+
+    assert client.min_ids == [1]
+    assert saved == 1
+    assert [row[1] for row in archive.rows] == [2]
+    assert cloudflare.state.cursors["100"] == 2
 
 
 def test_images_are_queued_when_quota_is_gone(

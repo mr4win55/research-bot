@@ -66,6 +66,19 @@ def test_state_ocr_cache_roundtrip(settings: Settings) -> None:
         state.close()
 
 
+def test_state_channel_cursor_roundtrip(settings: Settings) -> None:
+    """مؤشر القناة يُحفظ ولا يتراجع للخلف."""
+    state = StateManager(settings)
+    try:
+        assert state.get_channel_cursor("pub") == 0
+        state.set_channel_cursor("pub", 10)
+        assert state.get_channel_cursor("pub") == 10
+        state.set_channel_cursor("pub", 7)
+        assert state.get_channel_cursor("pub") == 10
+    finally:
+        state.close()
+
+
 def test_state_queue_roundtrip(settings: Settings) -> None:
     """الطابور: إضافة، عدّ، محاولة، حذف."""
     state = StateManager(settings)
@@ -115,3 +128,43 @@ def test_retry_keeps_queue_when_quota_is_still_gone() -> None:
     assert done == 0
     assert state.dropped == []
     assert state.bumped == []
+
+
+def test_retry_drops_image_older_than_three_days() -> None:
+    """صورة أقدم من 3 أيام تُحذف من الطابور بلا محاولة."""
+    import time
+
+    old = int(time.time()) - 4 * 24 * 3600
+    state = FakeState(
+        [{"image_key": "url:old", "source": "url", "ref": "https://example.test/a.jpg",
+          "created_at": old, "attempts": 1}]
+    )
+    cloudflare = FakeCloudflare(state)
+
+    done = asyncio.run(retry_pending(object(), None, cloudflare))
+
+    assert done == 0
+    assert state.dropped == ["url:old"]
+    assert cloudflare.keys == []
+
+
+def test_retry_works_without_cloudflare_when_local_ocr_ready() -> None:
+    """المحرك المحلي وحده يكفي: لا يشترط توكن Cloudflare."""
+    import app.ai.http as shared_http
+
+    state = FakeState(
+        [{"image_key": "url:https://example.test/b.jpg", "source": "url",
+          "ref": "https://example.test/b.jpg", "attempts": 0}]
+    )
+    cloudflare = FakeCloudflare(state)
+    cloudflare.configured = False
+    cloudflare.local_ocr = type("Local", (), {"available": True})()
+    original = shared_http.get_client
+    shared_http.get_client = lambda: _HTTP()
+    try:
+        done = asyncio.run(retry_pending(object(), None, cloudflare))
+    finally:
+        shared_http.get_client = original
+
+    assert done == 1
+    assert state.dropped == ["url:https://example.test/b.jpg"]

@@ -44,6 +44,36 @@ def _queue_ref(entity: Any, source: str, msg_id: Any) -> str:
     )
 
 
+def _cursor_key(entity: Any, source: str) -> str:
+    """مفتاح مؤشر القناة: اسمها إن وُجد وإلا معرّفها."""
+    return _username_of(entity) or str(source)
+
+
+async def _read_cursor(cloudflare: Any, key: str) -> int:
+    """آخر معرّف رسالة قُرئت في القناة. 0 إن لم يتوفر مخزن الحالة."""
+    state = getattr(cloudflare, "state", None)
+    getter = getattr(state, "aget_channel_cursor", None)
+    if getter is None:
+        return 0
+    try:
+        return int(await getter(key) or 0)
+    except Exception as exc:  # noqa: BLE001 - المؤشر لا يكسر السحب
+        logger.warning("تعذر قراءة مؤشر القناة: %s", type(exc).__name__)
+        return 0
+
+
+async def _write_cursor(cloudflare: Any, key: str, message_id: int) -> None:
+    """يحفظ آخر معرّف رسالة قُرئت في القناة."""
+    state = getattr(cloudflare, "state", None)
+    setter = getattr(state, "aset_channel_cursor", None)
+    if setter is None:
+        return
+    try:
+        await setter(key, int(message_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("تعذر حفظ مؤشر القناة: %s", type(exc).__name__)
+
+
 async def collect(
     settings: Any, archive: Any, cloudflare: Any, usernames: Any = None
 ) -> int:
@@ -106,10 +136,15 @@ async def collect(
                 entity = await client.get_entity(channel)
                 title = getattr(entity, "title", None) or str(channel)
                 source = str(getattr(entity, "id", channel))
-                msgs = await client.get_messages(entity, limit=50)
+                cursor_key = _cursor_key(entity, source)
+                cursor = await _read_cursor(cloudflare, cursor_key)
+                # الجديد فقط: كل ما بعد آخر رسالة قُرئت في هذه القناة
+                msgs = await client.get_messages(entity, limit=50, min_id=cursor)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("تعذر قراءة القناة %s: %s", channel, type(exc).__name__)
                 continue
+            highest = cursor
+            failed = False
             for msg in msgs:
                 body = (getattr(msg, "message", None) or "").strip()
                 msg_id = getattr(msg, "id", None)
@@ -186,6 +221,13 @@ async def collect(
                     ok = False
                 if ok:
                     total += 1
+                else:
+                    # لا نتقدم بالمؤشر فوق رسالة لم تُحفظ: تُعاد في السحب القادم
+                    failed = True
+                if msg_id is not None and int(msg_id) > highest:
+                    highest = int(msg_id)
+            if highest > cursor and not failed:
+                await _write_cursor(cloudflare, cursor_key, highest)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Telethon collect فشل: %s", type(exc).__name__)
     finally:
@@ -198,3 +240,4 @@ async def collect(
 
 
 __all__ = ["collect"]
+
