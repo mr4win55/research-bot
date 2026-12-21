@@ -1,0 +1,15 @@
+league,date,home,away,p_home,p_draw,p_away,pick,p_pick,edge
+Belgium-PL,2026-12-18,Antwerp,Oud-Heverlee Leuven,0.38,0.2613,0.3587,H,0.38,False
+England-Champ,2026-12-18,West Brom,Sheffield United,0.4304,0.2878,0.2818,H,0.4304,False
+England-L1,2026-12-18,Cambridge,Stevenage,0.3405,0.2738,0.3858,A,0.3858,False
+England-NL,2026-12-18,Fylde,Southend,0.2503,0.2295,0.5202,A,0.5202,False
+Germany-BL,2026-12-18,Bayern Munich,Werder Bremen,0.7689,0.1489,0.0822,H,0.7689,False
+Germany-BL2,2026-12-18,Cottbus,Holstein Kiel,0.3061,0.2677,0.4262,A,0.4262,False
+Germany-BL2,2026-12-18,Nurnberg,Osnabruck,0.5781,0.2391,0.1829,H,0.5781,False
+Italy-SA,2026-12-18,Frosinone,Lazio,0.2523,0.2542,0.4935,A,0.4935,False
+Italy-SA,2026-12-18,Lecce,Inter,0.1522,0.1603,0.6875,A,0.6875,False
+Italy-SB,2026-12-18,Verona,Cremonese,0.392,0.2941,0.3139,H,0.392,False
+Netherlands-ED,2026-12-18,Telstar,Willem II,0.5244,0.2605,0.2151,H,0.5244,False
+Scotland-Champ,2026-12-18,Queens Park,Raith Rvs,0.2662,0.2447,0.4891,A,0.4891,False
+Turkey-SL,2026-12-18,Amedspor,Goztep,0.5141,0.2442,0.2418,H,0.5141,False
+Turkey-SL,2026-12-18,Kasimpasa,Fenerbahce,0.2159,0.2338,0.5504,A,0.5504,True

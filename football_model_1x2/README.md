@@ -110,11 +110,22 @@ python scripts/daily.py
 إن لم تكن هناك مباريات في التاريخ المطلوب، يستخدم أقرب تاريخ موجود في الملف ويقول ذلك في السجل.
 
 **التشغيل التلقائي المجهّز (GitHub Actions + Telegram):**
-الملف `.github/workflows/daily_1x2.yml` يشغّل المهمة كل يوم 12:00 UTC (15:00 بتوقيت السعودية)، ويمكن تشغيله يدويًا من تبويب Actions مع تاريخ تختاره.
+الملف `.github/workflows/daily_1x2.yml` يشغّل المهمة كل يوم 12:00 ظهرًا بتوقيت السعودية (`cron: "0 9 * * *"`، أي 09:00 UTC)، ويمكن تشغيله يدويًا من تبويب Actions مع تاريخ تختاره.
 - يدرّب النموذج على ما قبل 2026-07-01، ثم يحدّث النتائج وينبئ ويرسل الملخص إلى تليجرام.
+- يحفظ ملف التوقعات في المستودع (commit تلقائي)، لأن التقرير الأسبوعي يقرأ هذه الملفات.
 - يحتاج مفتاحين في GitHub: Settings → Secrets and variables → Actions: `TELEGRAM_BOT_TOKEN` و`TELEGRAM_CHAT_ID`.
 - الملف `scripts/notify.py` يرسل رسالة عبر Telegram Bot API. إن غاب المفتاح، يطبع تنبيهًا ويكمل بلا إرسال.
 - لتغيير الساعة، عدّل سطر `cron` في الملف. الصيغة UTC.
+
+**التقرير الأسبوعي (الدقة الحقيقية):**
+```bash
+python scripts/weekly_report.py            # آخر 7 أيام
+python scripts/weekly_report.py --days 14  # نطاق أطول
+python scripts/weekly_report.py --notify    # إرسال إلى تليجرام
+```
+يقرأ كل ملفات `predictions/daily_*.csv`، يطابقها مع النتائج المنشورة في `data/results.csv`، ويحسب: عدد المباريات، عدد التوقعات الصحيحة، الدقة، وlog-loss، مع قائمة الصحيح والخاطئ. يقارن أعلى احتمال 1X2 بالنتيجة النهائية.
+
+في GitHub Actions يعمل تلقائيًا كل اثنين 12:00 ظهرًا بتوقيت السعودية (`cron: "0 9 * * 1"`). وللتشغيل اليدوي: Actions → daily-1x2 → Run workflow مع `weekly = 1`.
 
 **جدولة يومية مع cron (لينكس/سيرفر):**
 ```bash
@@ -136,6 +147,7 @@ src/model.py        فلتر Kalman + الميزات + المزيج
 scripts/train.py    تدريب وحفظ النموذج
 scripts/predict.py  تنبؤ لمباريات ملف
 scripts/evaluate.py قياس الدقة بعد النتائج
+scripts/weekly_report.py تقرير أسبوعي: توقعات محفوظة ضد نتائج منشورة + تليجرام
 scripts/serie_a.py   الدوري الإيطالي: توقّع نطاق أو مباريات قادمة + قياس
 scripts/daily.py     المهمة اليومية: تحديث النتائج + مباريات الغد + توقعات
 data/results.csv    نتائج تاريخية 22 دوريًا (2014-08 حتى 2026-12-14) + تسديدات
