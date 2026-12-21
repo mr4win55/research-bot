@@ -1,0 +1,53 @@
+name: daily-1x2
+
+on:
+  schedule:
+    # كل يوم 12:00 بتوقيت UTC (15:00 بتوقيت السعودية)
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "التاريخ YYYY-MM-DD (اتركه فارغًا للغد)"
+        default: ""
+      days:
+        description: "عدد الأيام"
+        default: "1"
+
+concurrency: daily-1x2
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: football_model_1x2/requirements.txt
+
+      - name: Install
+        run: pip install -r football_model_1x2/requirements.txt
+
+      - name: Train model (data before 2026-07-01 only)
+        working-directory: football_model_1x2
+        run: python scripts/train.py --results data/results.csv --cutoff 2026-07-01 --out artifacts/model.pkl
+
+      - name: Refresh results, predict, send to Telegram
+        working-directory: football_model_1x2
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: >
+          python scripts/daily.py --notify
+          --date "${{ github.event.inputs.date }}"
+          --days "${{ github.event.inputs.days || '1' }}"
+
+      - name: Keep the predictions file
+        uses: actions/upload-artifact@v4
+        with:
+          name: predictions
+          path: football_model_1x2/predictions/
+          if-no-files-found: ignore

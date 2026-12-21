@@ -25,7 +25,11 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import model as M  # noqa: E402
+import notify  # noqa: E402
+
+PICK_AR = {"H": "فوز الأرض", "D": "تعادل", "A": "فوز الضيف"}
 
 BASE = "https://www.football-data.co.uk"
 HEAD = {"User-Agent": "Mozilla/5.0"}
@@ -105,13 +109,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="artifacts/model.pkl")
     ap.add_argument("--results", default="data/results.csv")
-    ap.add_argument("--date", default=None, help="YYYY-MM-DD, default tomorrow")
+    ap.add_argument("--date", default="", help="YYYY-MM-DD, default tomorrow")
+    ap.add_argument("--notify", action="store_true", help="send the result to Telegram")
     ap.add_argument("--days", type=int, default=1)
     ap.add_argument("--no-refresh", action="store_true")
     ap.add_argument("--outdir", default="predictions")
     a = ap.parse_args()
 
-    start = date.fromisoformat(a.date) if a.date else date.today() + timedelta(days=1)
+    start = date.fromisoformat(a.date.strip()) if a.date.strip() else date.today() + timedelta(days=1)
     days = {start + timedelta(days=i) for i in range(a.days)}
     print(f"job for: {', '.join(sorted(d.isoformat() for d in days))}")
 
@@ -133,6 +138,8 @@ def main():
         upcoming = fix[fix.date >= pd.Timestamp(start)]
         if upcoming.empty:
             print("fixtures: no match on the wanted dates and none later in the file")
+            if a.notify:
+                notify.send("توقعات 1X2: لا مباريات في الجدول للتاريخ المطلوب حتى الآن.")
             return
         nd = upcoming.date.min()
         out_rows = upcoming[upcoming.date == nd]
@@ -175,6 +182,16 @@ def main():
     print(out.to_string(index=False))
     print(f"\nwrote {path}  |  matches={len(out)}  "
           f"|  in 0.54-0.56 band: {int(out.edge.sum())}")
+
+    if a.notify:
+        lines = [f"توقعات 1X2 لمباريات {tag}", f"عدد المباريات: {len(out)}", ""]
+        for r in out.itertuples():
+            mark = " ⭐" if r.edge else ""
+            lines.append(f"{r.league}: {r.home} ضد {r.away} — "
+                         f"{PICK_AR.get(r.pick, r.pick)} {r.p_pick * 100:.1f}%{mark}")
+        lines.append("")
+        lines.append("⭐ = الاحتمال بين 54% و56%")
+        notify.send("\n".join(lines))
 
 
 if __name__ == "__main__":
