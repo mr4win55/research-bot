@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 artifacts/model.pkl
 predictions.csv
+predictions/
+serie_a_predictions.csv
+daily.log
