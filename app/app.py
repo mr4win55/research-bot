@@ -56,6 +56,7 @@ BOT_COMMANDS: tuple = (
     ("status", "الحصص والصور المقروءة اليوم"),
     ("table", "جدول التذاكر الجديدة"),
     ("last4", "آخر 4 تذاكر من الأرشيف"),
+    ("next", "آخر قائمة توقعات 1X2"),
     ("missing", "التذاكر التي ينقصها حقل"),
     ("fill", "إكمال الدوري والبلد بالبحث"),
     ("clean", "حذف الصفوف الخردة"),
@@ -283,6 +284,7 @@ def build_application(settings: Optional[Settings] = None, restore_note: str = "
     app.add_handler(CommandHandler("export", bot.cmd_export))
     app.add_handler(CommandHandler("reset", bot.cmd_reset))
     app.add_handler(CommandHandler("last4", bot.cmd_last4))
+    app.add_handler(CommandHandler("next", bot.cmd_next))
     app.add_handler(CommandHandler("pull", bot.cmd_pull))
     app.add_handler(CommandHandler("channels", bot.cmd_channels))
     app.add_handler(CommandHandler("backup", bot.cmd_backup))
