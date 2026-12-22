@@ -9,7 +9,8 @@ usage:
 Steps:
   1. download the season file of each covered league and add new played
      matches to data/results.csv (state stays current, no duplicates)
-  2. download https://www.football-data.co.uk/fixtures.csv (next matches)
+  2. download next fixtures from football-data.co.uk fixtures.csv and from
+     openfootball (full season schedule, see scripts/openfootball.py), then merge
   3. keep the wanted dates, then predict with artifacts/model.pkl
   4. write predictions/daily_<date>.csv and print a short summary
 """
@@ -28,6 +29,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import model as M  # noqa: E402
 import notify  # noqa: E402
+import openfootball as ob  # noqa: E402
 
 PICK_AR = {"H": "فوز الأرض", "D": "تعادل", "A": "فوز الضيف"}
 COUNTRY_AR = {
@@ -101,13 +103,36 @@ def refresh_results(path):
     return out
 
 
-def fetch_fixtures():
+def fetch_fd_fixtures():
+    """First source: football-data.co.uk fixtures.csv (can stop updating)."""
     fx = read_csv_bytes(fetch(f"{BASE}/fixtures.csv"))
     fx = fx.rename(columns={"Div": "code", "HomeTeam": "home", "AwayTeam": "away"})
     fx["league"] = fx.code.map(CODES)
     fx["date"] = pd.to_datetime(fx["Date"], dayfirst=True, errors="coerce")
     fx = fx.dropna(subset=["league", "date"])
     return fx[["league", "date", "home", "away"]].drop_duplicates()
+
+
+def fetch_fixtures(start=None):
+    """Both fixture sources, merged. One source down does not stop the job."""
+    parts = []
+    try:
+        fx = fetch_fd_fixtures()
+        print(f"source football-data: {len(fx)} matches")
+        parts.append(fx)
+    except Exception as e:
+        print(f"source football-data failed: {e}")
+    try:
+        of = ob.fixtures(start or date.today(), quiet=True)
+        print(f"source openfootball: {len(of)} matches")
+        parts.append(of)
+    except Exception as e:
+        print(f"source openfootball failed: {e}")
+    if not parts:
+        return pd.DataFrame(columns=["league", "date", "home", "away"])
+    fx = pd.concat(parts, ignore_index=True)
+    fx["date"] = pd.to_datetime(fx["date"])
+    return fx.drop_duplicates(subset=["league", "date", "home", "away"]).reset_index(drop=True)
 
 
 def main():
@@ -131,7 +156,7 @@ def main():
         art = pickle.load(f)
     w = art["blend_w_lgbm"]
 
-    fix = fetch_fixtures()
+    fix = fetch_fixtures(start=start)
     if fix.empty:
         print("fixtures: the download is empty (site offline or no next matches)")
         return
