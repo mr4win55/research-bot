@@ -30,6 +30,11 @@ import model as M  # noqa: E402
 import notify  # noqa: E402
 
 PICK_AR = {"H": "فوز الأرض", "D": "تعادل", "A": "فوز الضيف"}
+COUNTRY_AR = {
+    "England": "إنجلترا", "Germany": "ألمانيا", "Italy": "إيطاليا", "Spain": "إسبانيا",
+    "France": "فرنسا", "Portugal": "البرتغال", "Netherlands": "هولندا",
+    "Belgium": "بلجيكا", "Greece": "اليونان", "Turkey": "تركيا", "Scotland": "اسكتلندا",
+}
 
 BASE = "https://www.football-data.co.uk"
 HEAD = {"User-Agent": "Mozilla/5.0"}
@@ -161,12 +166,22 @@ def main():
 
     names = M.LABELS
     out = f[KEY].copy()
+    parts = out.league.str.split("-", n=1, expand=True)
+    out["country"] = parts[0]
+    out["country_ar"] = out.country.map(COUNTRY_AR).fillna(out.country)
+    out["competition"] = parts[1].fillna("")
     out["date"] = out.date.dt.strftime("%Y-%m-%d")
     out["p_home"], out["p_draw"], out["p_away"] = (P[:, 0].round(4), P[:, 1].round(4), P[:, 2].round(4))
+    out["odds_home"] = (1.0 / np.clip(P[:, 0], 1e-6, None)).round(2)
+    out["odds_draw"] = (1.0 / np.clip(P[:, 1], 1e-6, None)).round(2)
+    out["odds_away"] = (1.0 / np.clip(P[:, 2], 1e-6, None)).round(2)
     out["pick"] = names[P.argmax(1)]
     out["p_pick"] = P.max(1).round(4)
     out["edge"] = (out.p_pick >= 0.54) & (out.p_pick <= 0.56)
-    out = out.sort_values(["date", "league", "home"]).reset_index(drop=True)
+    out = out[["league", "country", "country_ar", "competition", "date", "home", "away",
+               "p_home", "p_draw", "p_away", "odds_home", "odds_draw", "odds_away",
+               "pick", "p_pick", "edge"]]
+    out = out.sort_values(["date", "country", "competition", "home"]).reset_index(drop=True)
 
     os.makedirs(a.outdir, exist_ok=True)
     tag = "_".join(sorted(d.isoformat() for d in days))
@@ -187,9 +202,16 @@ def main():
         lines = [f"توقعات 1X2 لمباريات {tag}", f"عدد المباريات: {len(out)}", ""]
         for r in out.itertuples():
             mark = " ⭐" if r.edge else ""
-            lines.append(f"{r.league}: {r.home} ضد {r.away} — "
-                         f"{PICK_AR.get(r.pick, r.pick)} {r.p_pick * 100:.1f}%{mark}")
+            lines.append(f"• {r.country_ar} · {r.competition}: {r.home} × {r.away}")
+            lines.append(
+                f"   1 {r.p_home * 100:.0f}% ({r.odds_home}) · "
+                f"X {r.p_draw * 100:.0f}% ({r.odds_draw}) · "
+                f"2 {r.p_away * 100:.0f}% ({r.odds_away}) → "
+                f"{PICK_AR.get(r.pick, r.pick)} {r.p_pick * 100:.1f}%{mark}"
+            )
         lines.append("")
+        lines.append("1 = فوز الأرض · X = تعادل · 2 = فوز الضيف")
+        lines.append("الرقم بين قوسين = الأودز العادل (1 ÷ الاحتمال)")
         lines.append("⭐ = الاحتمال بين 54% و56%")
         notify.send("\n".join(lines))
 
