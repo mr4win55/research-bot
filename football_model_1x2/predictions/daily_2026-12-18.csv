@@ -1,15 +1,15 @@
-league,date,home,away,p_home,p_draw,p_away,pick,p_pick,edge
-Belgium-PL,2026-12-18,Antwerp,Oud-Heverlee Leuven,0.38,0.2613,0.3587,H,0.38,False
-England-Champ,2026-12-18,West Brom,Sheffield United,0.4304,0.2878,0.2818,H,0.4304,False
-England-L1,2026-12-18,Cambridge,Stevenage,0.3405,0.2738,0.3858,A,0.3858,False
-England-NL,2026-12-18,Fylde,Southend,0.2503,0.2295,0.5202,A,0.5202,False
-Germany-BL,2026-12-18,Bayern Munich,Werder Bremen,0.7689,0.1489,0.0822,H,0.7689,False
-Germany-BL2,2026-12-18,Cottbus,Holstein Kiel,0.3061,0.2677,0.4262,A,0.4262,False
-Germany-BL2,2026-12-18,Nurnberg,Osnabruck,0.5781,0.2391,0.1829,H,0.5781,False
-Italy-SA,2026-12-18,Frosinone,Lazio,0.2523,0.2542,0.4935,A,0.4935,False
-Italy-SA,2026-12-18,Lecce,Inter,0.1522,0.1603,0.6875,A,0.6875,False
-Italy-SB,2026-12-18,Verona,Cremonese,0.392,0.2941,0.3139,H,0.392,False
-Netherlands-ED,2026-12-18,Telstar,Willem II,0.5244,0.2605,0.2151,H,0.5244,False
-Scotland-Champ,2026-12-18,Queens Park,Raith Rvs,0.2662,0.2447,0.4891,A,0.4891,False
-Turkey-SL,2026-12-18,Amedspor,Goztep,0.5141,0.2442,0.2418,H,0.5141,False
-Turkey-SL,2026-12-18,Kasimpasa,Fenerbahce,0.2159,0.2338,0.5504,A,0.5504,True
+league,country,country_ar,competition,date,home,away,p_home,p_draw,p_away,odds_home,odds_draw,odds_away,pick,p_pick,edge
+Belgium-PL,Belgium,بلجيكا,PL,2026-12-18,Antwerp,Oud-Heverlee Leuven,0.3896,0.2798,0.3305,2.57,3.57,3.03,H,0.3896,False
+England-Champ,England,إنجلترا,Champ,2026-12-18,West Brom,Sheffield United,0.4717,0.2754,0.2529,2.12,3.63,3.95,H,0.4717,False
+England-L1,England,إنجلترا,L1,2026-12-18,Cambridge,Stevenage,0.3706,0.2769,0.3525,2.7,3.61,2.84,H,0.3706,False
+England-NL,England,إنجلترا,NL,2026-12-18,Fylde,Southend,0.2666,0.2324,0.501,3.75,4.3,2.0,A,0.501,False
+Germany-BL,Germany,ألمانيا,BL,2026-12-18,Bayern Munich,Werder Bremen,0.7933,0.1347,0.072,1.26,7.43,13.89,H,0.7933,False
+Germany-BL2,Germany,ألمانيا,BL2,2026-12-18,Cottbus,Holstein Kiel,0.3231,0.2849,0.392,3.09,3.51,2.55,A,0.392,False
+Germany-BL2,Germany,ألمانيا,BL2,2026-12-18,Nurnberg,Osnabruck,0.6045,0.2335,0.162,1.65,4.28,6.17,H,0.6045,False
+Italy-SA,Italy,إيطاليا,SA,2026-12-18,Frosinone,Lazio,0.2365,0.2357,0.5278,4.23,4.24,1.89,A,0.5278,False
+Italy-SA,Italy,إيطاليا,SA,2026-12-18,Lecce,Inter,0.1394,0.1623,0.6983,7.17,6.16,1.43,A,0.6983,False
+Italy-SB,Italy,إيطاليا,SB,2026-12-18,Verona,Cremonese,0.3883,0.2785,0.3332,2.58,3.59,3.0,H,0.3883,False
+Netherlands-ED,Netherlands,هولندا,ED,2026-12-18,Telstar,Willem II,0.4996,0.2806,0.2198,2.0,3.56,4.55,H,0.4996,False
+Scotland-Champ,Scotland,اسكتلندا,Champ,2026-12-18,Queens Park,Raith Rvs,0.2698,0.2401,0.4901,3.71,4.17,2.04,A,0.4901,False
+Turkey-SL,Turkey,تركيا,SL,2026-12-18,Amedspor,Goztep,0.5773,0.2032,0.2195,1.73,4.92,4.56,H,0.5773,False
+Turkey-SL,Turkey,تركيا,SL,2026-12-18,Kasimpasa,Fenerbahce,0.2011,0.2313,0.5676,4.97,4.32,1.76,A,0.5676,False
