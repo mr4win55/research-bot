@@ -1,0 +1,8 @@
+league,country,country_ar,competition,date,home,away,p_home,p_draw,p_away,odds_home,odds_draw,odds_away,pick,p_pick,edge
+Greece-SL,Greece,اليونان,SL,2026-12-23,Olympiakos,AEK,0.4468,0.297,0.2562,2.24,3.37,3.9,H,0.4468,False
+Scotland-Champ,Scotland,اسكتلندا,Champ,2026-12-23,Arbroath,Inverness C,0.2664,0.2924,0.4411,3.75,3.42,2.27,A,0.4411,False
+Scotland-Champ,Scotland,اسكتلندا,Champ,2026-12-23,Ayr,Morton,0.5037,0.2813,0.215,1.99,3.55,4.65,H,0.5037,False
+Scotland-L1,Scotland,اسكتلندا,L1,2026-12-23,Alloa,East Fife,0.4621,0.2744,0.2634,2.16,3.64,3.8,H,0.4621,False
+Scotland-L1,Scotland,اسكتلندا,L1,2026-12-23,Ross County,Montrose,0.8818,0.0795,0.0387,1.13,12.58,25.82,H,0.8818,False
+Scotland-L2,Scotland,اسكتلندا,L2,2026-12-23,Elgin,Forfar,0.4902,0.2663,0.2435,2.04,3.76,4.11,H,0.4902,False
+Scotland-L2,Scotland,اسكتلندا,L2,2026-12-23,Stranraer,Annan Athletic,0.6445,0.1879,0.1676,1.55,5.32,5.97,H,0.6445,False
