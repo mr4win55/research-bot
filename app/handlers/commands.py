@@ -88,15 +88,16 @@ def latest_predictions_report(wanted: str = "") -> str:
         odds_draw = _odds(row.get("odds_draw", ""), p_draw)
         odds_away = _odds(row.get("odds_away", ""), p_away)
         mark = " ⭐" if str(row.get("edge", "")).lower() == "true" else ""
-        pick = PICK_AR.get(row.get("pick", ""), row.get("pick", ""))
+        pick_key = row.get("pick", "")
+        pick = PICK_AR.get(pick_key, pick_key)
+        pick_odds = {"H": odds_home, "D": odds_draw, "A": odds_away}.get(pick_key, "-")
         lines.append(f"• {esc(country)} · {esc(competition)}: {esc(row['home'])} × {esc(row.get('away', ''))}")
         lines.append(
-            f"   1 {p_home * 100:.0f}% ({odds_home}) · X {p_draw * 100:.0f}% ({odds_draw}) · "
-            f"2 {p_away * 100:.0f}% ({odds_away}) → {esc(pick)} {_pct(row.get('p_pick')) * 100:.1f}%{mark}"
+            f"   1 {odds_home} · X {odds_draw} · 2 {odds_away} → {esc(pick)} {pick_odds}{mark}"
         )
     lines.append("")
     lines.append("1 = فوز الأرض · X = تعادل · 2 = فوز الضيف")
-    lines.append("الرقم بين قوسين = الأودز العادل (1 ÷ الاحتمال)")
+    lines.append("الأرقام = الأودز العادل (1 ÷ الاحتمال)")
     lines.append("⭐ = الاحتمال بين 54% و56%")
     return "\n".join(lines)
 

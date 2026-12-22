@@ -202,16 +202,15 @@ def main():
         lines = [f"توقعات 1X2 لمباريات {tag}", f"عدد المباريات: {len(out)}", ""]
         for r in out.itertuples():
             mark = " ⭐" if r.edge else ""
+            pick_odds = {"H": r.odds_home, "D": r.odds_draw, "A": r.odds_away}.get(r.pick, "-")
             lines.append(f"• {r.country_ar} · {r.competition}: {r.home} × {r.away}")
             lines.append(
-                f"   1 {r.p_home * 100:.0f}% ({r.odds_home}) · "
-                f"X {r.p_draw * 100:.0f}% ({r.odds_draw}) · "
-                f"2 {r.p_away * 100:.0f}% ({r.odds_away}) → "
-                f"{PICK_AR.get(r.pick, r.pick)} {r.p_pick * 100:.1f}%{mark}"
+                f"   1 {r.odds_home} · X {r.odds_draw} · 2 {r.odds_away} → "
+                f"{PICK_AR.get(r.pick, r.pick)} {pick_odds}{mark}"
             )
         lines.append("")
         lines.append("1 = فوز الأرض · X = تعادل · 2 = فوز الضيف")
-        lines.append("الرقم بين قوسين = الأودز العادل (1 ÷ الاحتمال)")
+        lines.append("الأرقام = الأودز العادل (1 ÷ الاحتمال)")
         lines.append("⭐ = الاحتمال بين 54% و56%")
         notify.send("\n".join(lines))
 
