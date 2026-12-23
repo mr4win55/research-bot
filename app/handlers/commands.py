@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import logging
 import os
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,22 @@ def _odds(raw: str, probability: float) -> str:
     return f"{1 / probability:.2f}" if probability > 0 else "-"
 
 
+def _tag_date(tag: str) -> date | None:
+    """تاريخ أول يوم في اسم الملف، أو ``None`` إذا كان الاسم غير مفهوم."""
+    try:
+        return date.fromisoformat(tag.split("_")[0])
+    except ValueError:
+        return None
+
+
+def _fetched_at(path: Path) -> str:
+    """وقت آخر تحديث لملف التوقعات (وقت جلبه)."""
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    except OSError:
+        return "غير معروف"
+
+
 def latest_predictions_report(wanted: str = "") -> str:
     """نص /next: آخر ملف توقعات محفوظ، أو تاريخ محدَّد."""
     folder = predictions_dir()
@@ -73,7 +90,18 @@ def latest_predictions_report(wanted: str = "") -> str:
         return f"ملف التوقعات فارغ: `{esc(path.name)}`"
 
     tag = path.stem.replace("daily_", "")
-    lines = [f"**توقعات 1X2 — {esc(tag)}**", f"عدد المباريات: {len(rows)}", ""]
+    lines = [
+        f"**توقعات 1X2 — {esc(tag)}**",
+        f"عدد المباريات: {len(rows)}",
+        f"جُلب الملف: {esc(_fetched_at(path))}",
+    ]
+    tag_date = _tag_date(tag)
+    if tag_date is not None and tag_date < date.today():
+        lines.append(
+            f"⚠️ **قائمة قديمة**: تاريخها {tag_date.isoformat()}، واليوم "
+            f"{date.today().isoformat()}. لا توجد قائمة أحدث محفوظة."
+        )
+    lines.append("")
     for row in rows:
         league = row.get("league", "")
         country_en = row.get("country") or league.split("-")[0]
