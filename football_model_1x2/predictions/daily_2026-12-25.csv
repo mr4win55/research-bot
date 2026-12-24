@@ -1,0 +1,20 @@
+league,country,country_ar,competition,date,home,away,p_home,p_draw,p_away,odds_home,odds_draw,odds_away,pick,p_pick,edge
+England-Champ,England,إنجلترا,Champ,2026-12-26,Blackburn,Birmingham,0.3515,0.2654,0.3831,2.84,3.77,2.61,A,0.3831,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Bolton,Burnley,0.2955,0.235,0.4695,3.38,4.25,2.13,A,0.4695,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Cardiff,Millwall,0.3998,0.2288,0.3714,2.5,4.37,2.69,H,0.3998,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Charlton,Southampton,0.2622,0.2331,0.5047,3.81,4.29,1.98,A,0.5047,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Lincoln,West Brom,0.2669,0.2537,0.4795,3.75,3.94,2.09,A,0.4795,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Portsmouth,Watford,0.4693,0.2792,0.2516,2.13,3.58,3.97,H,0.4693,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Preston,Derby,0.3599,0.2726,0.3675,2.78,3.67,2.72,A,0.3675,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,QPR,Bristol City,0.4932,0.2599,0.2469,2.03,3.85,4.05,H,0.4932,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Sheffield United,Middlesbrough,0.3476,0.257,0.3954,2.88,3.89,2.53,A,0.3954,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Stoke,Wrexham,0.4283,0.2662,0.3055,2.33,3.76,3.27,H,0.4283,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,West Ham,Norwich,0.5155,0.2238,0.2607,1.94,4.47,3.84,H,0.5155,False
+England-Champ,England,إنجلترا,Champ,2026-12-26,Wolves,Swansea,0.6177,0.2259,0.1564,1.62,4.43,6.39,H,0.6177,False
+England-PL,England,إنجلترا,PL,2026-12-26,Aston Villa,Leeds,0.514,0.2694,0.2166,1.95,3.71,4.62,H,0.514,False
+England-PL,England,إنجلترا,PL,2026-12-26,Everton,Sunderland,0.4993,0.2826,0.2182,2.0,3.54,4.58,H,0.4993,False
+England-PL,England,إنجلترا,PL,2026-12-26,Fulham,Brighton,0.2769,0.2487,0.4744,3.61,4.02,2.11,A,0.4744,False
+England-PL,England,إنجلترا,PL,2026-12-26,Hull,Liverpool,0.1852,0.1981,0.6167,5.4,5.05,1.62,A,0.6167,False
+England-PL,England,إنجلترا,PL,2026-12-26,Ipswich,Brentford,0.2321,0.2157,0.5522,4.31,4.64,1.81,A,0.5522,True
+England-PL,England,إنجلترا,PL,2026-12-26,Newcastle,Man City,0.3005,0.248,0.4515,3.33,4.03,2.21,A,0.4515,False
+England-PL,England,إنجلترا,PL,2026-12-26,Tottenham,Bournemouth,0.3646,0.2835,0.3519,2.74,3.53,2.84,H,0.3646,False
