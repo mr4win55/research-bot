@@ -1,0 +1,36 @@
+league,country,country_ar,competition,date,home,away,p_home,p_draw,p_away,odds_home,odds_draw,odds_away,pick,p_pick,edge
+England-PL,England,إنجلترا,PL,2027-01-03,Chelsea,Newcastle,0.5536,0.2184,0.228,1.81,4.58,4.39,H,0.5536,True
+England-PL,England,إنجلترا,PL,2027-01-03,Man City,Tottenham,0.6974,0.1643,0.1383,1.43,6.09,7.23,H,0.6974,False
+France-L1,France,فرنسا,L1,2027-01-03,Le Mans,Lyon,0.2431,0.2271,0.5298,4.11,4.4,1.89,A,0.5298,False
+France-L1,France,فرنسا,L1,2027-01-03,Lens,Paris SG,0.2318,0.2188,0.5494,4.31,4.57,1.82,A,0.5494,True
+France-L1,France,فرنسا,L1,2027-01-03,Lille,Strasbourg,0.4808,0.2679,0.2512,2.08,3.73,3.98,H,0.4808,False
+France-L1,France,فرنسا,L1,2027-01-03,Paris FC,Le Havre,0.6332,0.2166,0.1502,1.58,4.62,6.66,H,0.6332,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Bologna,Juventus,0.3264,0.2824,0.3913,3.06,3.54,2.56,A,0.3913,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Cagliari,Genoa,0.4274,0.3152,0.2575,2.34,3.17,3.88,H,0.4274,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Como,Lecce,0.7267,0.1817,0.0916,1.38,5.5,10.92,H,0.7267,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Fiorentina,Lazio,0.2526,0.2798,0.4676,3.96,3.57,2.14,A,0.4676,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Inter,Sassuolo,0.8366,0.1087,0.0547,1.2,9.2,18.28,H,0.8366,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Monza,Milan,0.1997,0.2166,0.5838,5.01,4.62,1.71,A,0.5838,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Parma,Napoli,0.1587,0.2058,0.6355,6.3,4.86,1.57,A,0.6355,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Roma,Frosinone,0.7113,0.173,0.1157,1.41,5.78,8.64,H,0.7113,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Torino,Venezia,0.5095,0.2745,0.2159,1.96,3.64,4.63,H,0.5095,False
+Italy-SA,Italy,إيطاليا,SA,2027-01-03,Udinese,Atalanta,0.2521,0.2592,0.4886,3.97,3.86,2.05,A,0.4886,False
+Portugal-PL,Portugal,البرتغال,PL,2027-01-03,Guimaraes,Rio Ave,0.5422,0.2797,0.1782,1.84,3.58,5.61,H,0.5422,True
+Portugal-PL,Portugal,البرتغال,PL,2027-01-03,Moreirense,Academico Viseu,0.4141,0.2999,0.286,2.41,3.33,3.5,H,0.4141,False
+Scotland-PR,Scotland,اسكتلندا,PR,2027-01-03,Rangers,Celtic,0.4424,0.2578,0.2998,2.26,3.88,3.34,H,0.4424,False
+Scotland-PR,Scotland,اسكتلندا,PR,2027-01-03,St Mirren,Aberdeen,0.3983,0.2903,0.3114,2.51,3.44,3.21,H,0.3983,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Betis,Alaves,0.4962,0.304,0.1998,2.02,3.29,5.01,H,0.4962,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Celta,La Coruna,0.4985,0.304,0.1975,2.01,3.29,5.06,H,0.4985,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Espanol,Barcelona,0.0937,0.1594,0.7469,10.67,6.27,1.34,A,0.7469,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Levante,Valencia,0.4031,0.3093,0.2876,2.48,3.23,3.48,H,0.4031,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Malaga,Elche,0.3617,0.2817,0.3566,2.76,3.55,2.8,H,0.3617,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Real Madrid,Getafe,0.8678,0.0885,0.0437,1.15,11.29,22.9,H,0.8678,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Santander,Ath Bilbao,0.2517,0.2576,0.4907,3.97,3.88,2.04,A,0.4907,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Sociedad,Osasuna,0.436,0.2969,0.2671,2.29,3.37,3.74,H,0.436,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Vallecano,Ath Madrid,0.2473,0.2523,0.5005,4.04,3.96,2.0,A,0.5005,False
+Spain-LL,Spain,إسبانيا,LL,2027-01-03,Villarreal,Sevilla,0.5364,0.2612,0.2024,1.86,3.83,4.94,H,0.5364,False
+Spain-LL2,Spain,إسبانيا,LL2,2027-01-03,Cadiz,Albacete,0.3866,0.283,0.3304,2.59,3.53,3.03,H,0.3866,False
+Spain-LL2,Spain,إسبانيا,LL2,2027-01-03,Cordoba,Andorra,0.4781,0.2749,0.247,2.09,3.64,4.05,H,0.4781,False
+Spain-LL2,Spain,إسبانيا,LL2,2027-01-03,Las Palmas,Tenerife,0.5424,0.2672,0.1904,1.84,3.74,5.25,H,0.5424,True
+Spain-LL2,Spain,إسبانيا,LL2,2027-01-03,Mallorca,Sp Gijon,0.5309,0.283,0.1862,1.88,3.53,5.37,H,0.5309,False
+Spain-LL2,Spain,إسبانيا,LL2,2027-01-03,Oviedo,Castellon,0.3008,0.279,0.4202,3.32,3.58,2.38,A,0.4202,False
